@@ -4,6 +4,10 @@
 // Per-model convenience methods for data CRUD.
 // Each ModelHandle holds model name + projectId context and
 // delegates directly to HttpTransport — no chain builder needed.
+//
+// The projectBasePath builder determines the URL prefix:
+// - open client:  (pid) => `/api/open/${pid}`
+// - admin client: (pid) => `/api/projects/${pid}`
 // ============================================================
 
 import type { HttpTransport } from './http.js'
@@ -15,6 +19,9 @@ import type {
 } from './types.js'
 import { serializeFilters, serializeSorts } from './filter-serializer.js'
 import { FluentQueryBuilder } from './query-builder.js'
+
+/** Builds the project-scoped base path (e.g. `/api/open/demo` or `/api/projects/demo`) */
+export type ProjectBasePathBuilder = (projectId: string) => string
 
 // ---- Normalization helpers ----
 
@@ -64,24 +71,27 @@ export function normalizeFields(input?: FieldSelection): string[] {
 export class ModelHandle<TModel = Record<string, unknown>> {
   private readonly http: HttpTransport
   private readonly modelName: string
+    private readonly projectBasePath: ProjectBasePathBuilder
   private readonly defaultProjectId?: string
   private readonly _projectId?: string
 
   constructor(
     http: HttpTransport,
     modelName: string,
+    projectBasePath: ProjectBasePathBuilder,
     defaultProjectId?: string,
     projectIdOverride?: string,
   ) {
     this.http = http
     this.modelName = modelName
+      this.projectBasePath = projectBasePath
     this.defaultProjectId = defaultProjectId
     this._projectId = projectIdOverride
   }
 
   /** per-call 覆盖 projectId，返回新的 ModelHandle 实例 */
   project(projectId: string): ModelHandle<TModel> {
-    return new ModelHandle<TModel>(this.http, this.modelName, this.defaultProjectId, projectId)
+      return new ModelHandle<TModel>(this.http, this.modelName, this.projectBasePath, this.defaultProjectId, projectId)
   }
 
   /**
@@ -98,7 +108,7 @@ export class ModelHandle<TModel = Record<string, unknown>> {
    */
   query(): FluentQueryBuilder<TModel> {
     const pid = this._projectId ?? this.defaultProjectId
-    return new FluentQueryBuilder<TModel>(this.http, this.modelName, pid)
+      return new FluentQueryBuilder<TModel>(this.http, this.modelName, pid, this.projectBasePath)
   }
 
   // ---- 便捷方法 ----
@@ -263,7 +273,7 @@ export class ModelHandle<TModel = Record<string, unknown>> {
   }
 
   private basePath(pid: string): string {
-    return `/api/projects/${pid}/models/${this.modelName}/records`
+      return `${this.projectBasePath(pid)}/models/${this.modelName}/records`
   }
 
   private buildQueryParams(options?: FindManyOptions<TModel>): Record<string, string> {

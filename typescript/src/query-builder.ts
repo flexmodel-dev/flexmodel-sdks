@@ -15,6 +15,7 @@
 
 import type { HttpTransport } from './http.js'
 import type { FilterNode, PageDTO, SortItem } from './types.js'
+import type {ProjectBasePathBuilder} from './model-handle.js'
 import {
   filterEq, filterNe, filterGt, filterGte, filterLt, filterLte,
   filterIn, filterNin, filterBetween,
@@ -42,6 +43,7 @@ export type Operation = 'select' | 'insert' | 'update' | 'merge' | 'delete' | 'c
 export class FluentQueryBuilder<TModel = Record<string, unknown>> {
   private readonly http: HttpTransport
   private readonly modelName: string
+    private readonly projectBasePath: ProjectBasePathBuilder
   private readonly defaultProjectId?: string
 
   private _operation: Operation = 'select'
@@ -53,9 +55,10 @@ export class FluentQueryBuilder<TModel = Record<string, unknown>> {
   private _data?: Partial<TModel> | Partial<TModel>[]
   private _id?: string | number
 
-  constructor(http: HttpTransport, modelName: string, defaultProjectId?: string) {
+    constructor(http: HttpTransport, modelName: string, defaultProjectId: string | undefined, projectBasePath: ProjectBasePathBuilder) {
     this.http = http
     this.modelName = modelName
+        this.projectBasePath = projectBasePath
     this.defaultProjectId = defaultProjectId
   }
 
@@ -165,7 +168,7 @@ export class FluentQueryBuilder<TModel = Record<string, unknown>> {
   /** 执行查询，根据操作类型返回不同结果 */
   async execute(): Promise<PageDTO<TModel> | TModel | TModel[] | number | void> {
     const pid = this.resolveProjectId()
-    const base = `/api/projects/${pid}/models/${this.modelName}/records`
+      const base = `${this.projectBasePath(pid)}/models/${this.modelName}/records`
 
     switch (this._operation) {
       case 'select':
@@ -199,7 +202,7 @@ export class FluentQueryBuilder<TModel = Record<string, unknown>> {
   /** 获取单条记录，无匹配时返回 null */
   async single(): Promise<TModel | null> {
     const pid = this.resolveProjectId()
-    const base = `/api/projects/${pid}/models/${this.modelName}/records`
+      const base = `${this.projectBasePath(pid)}/models/${this.modelName}/records`
     const result = await this.http.request<PageDTO<TModel>>('GET', base, {
       params: { ...this.buildSelectParams(), page: '1', size: '1' },
     })

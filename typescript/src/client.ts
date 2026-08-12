@@ -1,14 +1,21 @@
 // ============================================================
-// Flexmodel SDK — FlexmodelClient
+// Flexmodel SDK — FlexmodelClient (Open) + FlexmodelAdminClient (Admin)
 //
-// Main entry point. Creates DataNamespace for data CRUD.
-// Future namespaces (auth, schema, storage, functions) will
-// be added as sibling properties.
+// Two client classes sharing HttpTransport + DataNamespace internals:
+// - FlexmodelClient:      open API (terminal users, IdP/open-scope key)
+// - FlexmodelAdminClient: admin API (management tools, JWT/admin-scope key)
 // ============================================================
 
 import { HttpTransport } from './http.js'
 import { DataNamespace } from './data-namespace.js'
-import { ModelHandle } from './model-handle.js'
+import {ModelHandle, type ProjectBasePathBuilder} from './model-handle.js'
+import {FunctionsNamespace} from './functions-namespace.js'
+import {StorageNamespace, type FileItem} from './storage-namespace.js'
+import {GraphQLNamespace, type GraphQLResult} from './graphql-namespace.js'
+import {
+    ProjectsNamespace, UsersNamespace, ApiKeysNamespace, AdminFunctionsNamespace,
+    type Project, type User, type ApiKey, type CreateApiKeyRequest, type CreateProjectRequest,
+} from './admin-namespaces.js'
 import type { FlexmodelClientOptions } from './types.js'
 
 type SchemaMap = Record<string, Record<string, unknown>>
@@ -19,34 +26,56 @@ export interface ConfigureOptions extends FlexmodelClientOptions {
   authToken?: string
 }
 
+/** Admin client 配置选项 */
+export interface AdminClientOptions {
+    baseURL?: string
+    apiKey?: string
+    authToken?: string
+    projectId?: string
+}
+
+// ---- Path builders ----
+
+/** Open client: /api/open/{projectId}（path 和 subdomain 模式统一） */
+const openPathBuilder: ProjectBasePathBuilder = (pid) => `/api/open/${pid}`
+/** Admin client: /api/projects/{projectId} */
+const adminPathBuilder: ProjectBasePathBuilder = (pid) => `/api/projects/${pid}`
+
+// ============================================================
+// FlexmodelClient — Open API (terminal users)
+// ============================================================
+
 /**
- * Flexmodel SDK 客户端。
+ * Flexmodel SDK 客户端（Open API）。
+ *
+ * 面向终端用户：前端应用、边缘函数。
+ * 认证方式：open scope API Key 或 IdP Bearer token。
+ * 路径前缀：/api/open/{projectId}/...
  *
  * @example
  * const client = new FlexmodelClient({
- *   apiKey: 'fm_ak_xxxxx',
+ *   apiKey: 'fm_ak_open_xxxxx',
  *   projectId: 'demo',
  * })
  *
- * // 便捷方法
  * const { list, total } = await client.data.from('Student').findMany({
  *   where: { age: { _eq: 18 } },
- *   orderBy: 'name',
  *   page: 1,
  *   size: 20,
  * })
  *
- * // Proxy 访问（等价于 from()）
- * const { list, total } = await client.data.Student.findMany({
- *   where: { age: { _eq: 18 } },
- * })
+ * const result = await client.functions.invoke('myFn', { key: 'value' })
  */
 export class FlexmodelClient<
   TSchema extends SchemaMap = SchemaMap,
 > {
   private readonly http: HttpTransport
   private defaultProjectId?: string
+    private readonly projectBasePath: ProjectBasePathBuilder
   private readonly namespace: DataNamespace<TSchema>
+    private readonly functionsNs: FunctionsNamespace
+    private readonly storageNs: StorageNamespace
+    private readonly graphqlNs: GraphQLNamespace
 
   /**
    * 数据操作命名空间。
@@ -54,70 +83,156 @@ export class FlexmodelClient<
    */
   readonly data: DataNamespace<TSchema> & { [K in keyof TSchema]: ModelHandle<TSchema[K]> }
 
+    /** 边缘函数命名空间 */
+    readonly functions: FunctionsNamespace
+
+    /** 对象存储命名空间 */
+    readonly storage: StorageNamespace
+
+    /** GraphQL 命名空间 */
+    readonly graphql: GraphQLNamespace
+
   constructor(options: FlexmodelClientOptions = {}) {
     const baseURL = options.baseURL ?? this.getDefaultBaseURL()
     this.http = new HttpTransport(baseURL, options.apiKey)
     this.defaultProjectId = options.projectId
+      this.projectBasePath = openPathBuilder
 
-    this.namespace = new DataNamespace<TSchema>(this.http, this.defaultProjectId)
+      this.namespace = new DataNamespace<TSchema>(this.http, this.projectBasePath, this.defaultProjectId)
     this.data = this.namespace.asProxy()
+      this.functionsNs = new FunctionsNamespace(this.http, this.projectBasePath, this.defaultProjectId)
+      this.storageNs = new StorageNamespace(this.http, this.projectBasePath, this.defaultProjectId)
+      this.graphqlNs = new GraphQLNamespace(this.http, this.projectBasePath, this.defaultProjectId)
+      this.functions = this.functionsNs
+      this.storage = this.storageNs
+      this.graphql = this.graphqlNs
   }
 
   /**
    * 创建带类型约束的客户端实例。
-   * 传入 Schema interface 后，data.Student 等属性获得类型推断。
-   *
-   * @example
-   * interface MySchema {
-   *   Student: { id: number; name: string; age: number }
-   * }
-   * const db = client.schema<MySchema>()
-   * db.data.Student.findMany({ where: { age: { _eq: 18 } } }) // Student 有类型提示
    */
   schema<T extends SchemaMap>(): FlexmodelClient<T> {
-    // schema() 是纯类型级操作，运行时行为不变
-    // cast 是安全的：DataNamespace 的 Proxy 已经能拦截任意属性
     return this as unknown as FlexmodelClient<T>
   }
 
-  /**
-   * 设置当前请求的认证令牌（优先级高于构造函数中的 apiKey）。
-   * 传入 undefined 清除，恢复使用默认 apiKey。
-   */
+    /** 设置当前请求的认证令牌（优先级高于构造函数中的 apiKey）。 */
   setAuthToken(token?: string): void {
     this.http.setAuthToken(token)
   }
 
-  /**
-   * 更新 API 基础地址（运行时可变）。
-   * 自动去除尾部斜杠。
-   */
+    /** 更新 API 基础地址（运行时可变）。 */
   setBaseURL(baseURL: string): void {
     this.http.setBaseURL(baseURL)
   }
 
-  /**
-   * 更新 API Key（运行时可变）。
-   * 传入 undefined 清除，后续请求不再注入 Authorization 头（除非设置了 authToken）。
-   */
+    /** 更新 API Key（运行时可变）。 */
   setApiKey(apiKey?: string): void {
     this.http.setApiKey(apiKey)
   }
 
   /**
    * 设置默认 projectId（运行时可变）。
-   * 更新客户端及 DataNamespace 的默认 projectId，并清空已缓存的 ModelHandle，
-   * 使后续 from() 调用以新 projectId 重建句柄。
-   *
-   * @example
-   * flexmodelClient.setProjectId('my-project')
+   * 更新所有命名空间的默认 projectId。
    */
+  setProjectId(projectId?: string): void {
+      this.defaultProjectId = projectId
+      this.namespace.updateDefaultProjectId(projectId)
+      this.functionsNs.updateDefaultProjectId(projectId)
+      this.storageNs.updateDefaultProjectId(projectId)
+      this.graphqlNs.updateDefaultProjectId(projectId)
+  }
+
+    /** 浏览器环境下默认同源，Node/Deno 需显式提供 baseURL */
+    private getDefaultBaseURL(): string {
+        if (typeof globalThis !== 'undefined' && 'location' in globalThis) {
+            return (globalThis as { location: { origin: string } }).location.origin
+        }
+        return ''
+    }
+}
+
+// ============================================================
+// FlexmodelAdminClient — Admin API (management tools)
+// ============================================================
+
+/**
+ * Flexmodel SDK 管理客户端（Admin API）。
+ *
+ * 面向管理工具：后端脚本、CI/CD、管理后台。
+ * 认证方式：系统 JWT 或 admin scope API Key。
+ * 路径前缀：/api/projects/{projectId}/...、/api/users、/api/api-keys
+ *
+ * @example
+ * const admin = new FlexmodelAdminClient({
+ *   apiKey: 'fm_ak_admin_xxxxx',
+ * })
+ *
+ * const projects = await admin.projects.list()
+ * await admin.functions.deploy('demo', 'myFn', { 'index.ts': '...' })
+ * const students = await admin.data.from('Student').findMany()
+ */
+export class FlexmodelAdminClient<
+    TSchema extends SchemaMap = SchemaMap,
+> {
+    private readonly http: HttpTransport
+    private defaultProjectId?: string
+    private readonly namespace: DataNamespace<TSchema>
+
+    /** 数据操作命名空间（admin 路径） */
+    readonly data: DataNamespace<TSchema> & { [K in keyof TSchema]: ModelHandle<TSchema[K]> }
+
+    /** 项目管理命名空间 */
+    readonly projects: ProjectsNamespace
+
+    /** 用户管理命名空间 */
+    readonly users: UsersNamespace
+
+    /** API Key 管理命名空间 */
+    readonly apiKeys: ApiKeysNamespace
+
+    /** 函数管理命名空间（deploy/delete/list） */
+    readonly functions: AdminFunctionsNamespace
+
+    constructor(options: AdminClientOptions = {}) {
+        const baseURL = options.baseURL ?? this.getDefaultBaseURL()
+        this.http = new HttpTransport(baseURL, options.apiKey)
+        if (options.authToken) this.http.setAuthToken(options.authToken)
+        this.defaultProjectId = options.projectId
+
+        this.namespace = new DataNamespace<TSchema>(this.http, adminPathBuilder, this.defaultProjectId)
+        this.data = this.namespace.asProxy()
+        this.projects = new ProjectsNamespace(this.http)
+        this.users = new UsersNamespace(this.http)
+        this.apiKeys = new ApiKeysNamespace(this.http)
+        this.functions = new AdminFunctionsNamespace(this.http)
+    }
+
+    /** 创建带类型约束的客户端实例。 */
+    schema<T extends SchemaMap>(): FlexmodelAdminClient<T> {
+        return this as unknown as FlexmodelAdminClient<T>
+    }
+
+    /** 设置认证令牌。 */
+    setAuthToken(token?: string): void {
+        this.http.setAuthToken(token)
+    }
+
+    /** 更新 API 基础地址。 */
+    setBaseURL(baseURL: string): void {
+        this.http.setBaseURL(baseURL)
+    }
+
+    /** 更新 API Key。 */
+    setApiKey(apiKey?: string): void {
+        this.http.setApiKey(apiKey)
+    }
+
+    /** 设置默认 projectId。 */
   setProjectId(projectId?: string): void {
     this.defaultProjectId = projectId
     this.namespace.updateDefaultProjectId(projectId)
   }
 
-  /** 浏览器环境下默认同源，Node/Deno 需显式提供 baseURL */
   private getDefaultBaseURL(): string {
     if (typeof globalThis !== 'undefined' && 'location' in globalThis) {
       return (globalThis as { location: { origin: string } }).location.origin
@@ -127,7 +242,7 @@ export class FlexmodelClient<
 }
 
 // ============================================================
-// 预初始化单例 — 从环境变量读取 baseURL
+// 预初始化单例
 // ============================================================
 
 function getEnvBaseURL(): string {
@@ -148,18 +263,22 @@ function getEnvBaseURL(): string {
   return ''
 }
 
+/** Open API 单例（终端用户主场景） */
 export const flexmodelClient = new FlexmodelClient({
   baseURL: getEnvBaseURL(),
 })
 
+/** Admin API 单例 */
+export const adminClient = new FlexmodelAdminClient({
+    baseURL: getEnvBaseURL(),
+})
+
 /**
- * 配置全局单例的便捷函数。
- * 修改 flexmodelClient 的 baseURL、apiKey、authToken、projectId，
- * 后续通过 `data` 导出的操作将使用新配置。
+ * 配置 open API 单例的便捷函数。
  *
  * @example
  * import { data, configure } from '@flexmodel/sdk'
- * configure({ baseURL: 'https://api.example.com', apiKey: 'fm_ak_xxx', projectId: 'demo' })
+ * configure({ baseURL: 'https://api.example.com', apiKey: 'fm_ak_open_xxx', projectId: 'demo' })
  * const students = await data.Student.findMany()
  */
 export function configure(options: ConfigureOptions = {}): void {
@@ -178,9 +297,30 @@ export function configure(options: ConfigureOptions = {}): void {
 }
 
 /**
- * 数据操作命名空间的便捷导出。
- * 直接引用 flexmodelClient.data 的 Proxy 实例，
- * 支持 data.Student.findMany() 等简写。
+ * 配置 admin API 单例的便捷函数。
+ *
+ * @example
+ * import { adminClient, configureAdmin } from '@flexmodel/sdk'
+ * configureAdmin({ baseURL: 'https://api.example.com', apiKey: 'fm_ak_admin_xxx' })
+ * const projects = await adminClient.projects.list()
+ */
+export function configureAdmin(options: AdminClientOptions = {}): void {
+    if (options.baseURL !== undefined) {
+        adminClient.setBaseURL(options.baseURL)
+    }
+    if (options.apiKey !== undefined) {
+        adminClient.setApiKey(options.apiKey)
+    }
+    if (options.authToken !== undefined) {
+        adminClient.setAuthToken(options.authToken)
+    }
+    if (options.projectId !== undefined) {
+        adminClient.setProjectId(options.projectId)
+    }
+}
+
+/**
+ * 数据操作命名空间的便捷导出（open API 单例）。
  *
  * @example
  * import { data } from '@flexmodel/sdk'

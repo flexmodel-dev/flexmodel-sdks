@@ -1,5 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { FlexmodelClient, flexmodelClient, configure, data } from '../src/client'
+import {
+    FlexmodelClient,
+    FlexmodelAdminClient,
+    flexmodelClient,
+    adminClient,
+    configure,
+    configureAdmin,
+    data
+} from '../src/client'
 import { ModelHandle } from '../src/model-handle'
 import { DataNamespace } from '../src/data-namespace'
 
@@ -8,7 +16,7 @@ function mockFetch(responseBody: unknown = {}, status = 200) {
     ok: status >= 200 && status < 300,
     status,
     json: () => Promise.resolve(responseBody),
-    statusText: 'OK',
+      statusText: status === 200 ? 'OK' : 'Error',
   })
   vi.stubGlobal('fetch', mock)
   return mock
@@ -58,7 +66,6 @@ describe('FlexmodelClient: data namespace', () => {
     const fromHandle = client.data.from('Student')
     const proxyHandle = (client.data as any).Student
     expect(proxyHandle).toBeInstanceOf(ModelHandle)
-    // Proxy 和 from() 应返回同一个缓存的实例
     expect(proxyHandle).toBe(fromHandle)
   })
 })
@@ -74,7 +81,7 @@ describe('FlexmodelClient: schema() type narrowing', () => {
   })
 })
 
-describe('FlexmodelClient: end-to-end data operations', () => {
+describe('FlexmodelClient: end-to-end data operations (open path)', () => {
   it('findMany with filter and pagination', async () => {
     const fetchMock = mockFetch({
       total: 1,
@@ -97,7 +104,7 @@ describe('FlexmodelClient: end-to-end data operations', () => {
     expect(result).toEqual({ total: 1, list: [{ id: 1, name: 'Alice', age: 18 }] })
 
     const url = new URL(fetchMock.mock.calls[0][0])
-    expect(url.pathname).toBe('/api/projects/demo/models/Student/records')
+      expect(url.pathname).toBe('/api/open/demo/models/Student/records')
     expect(url.searchParams.get('page')).toBe('1')
     expect(url.searchParams.get('size')).toBe('20')
     expect(url.searchParams.has('filter')).toBe(true)
@@ -224,7 +231,26 @@ describe('FlexmodelClient: project() per-call override', () => {
     await client.data.from('Student').project('other-project').findMany()
 
     const [url] = fetchMock.mock.calls[0]
-    expect(url).toContain('/projects/other-project/')
+      expect(url).toContain('/api/open/other-project/')
+  })
+})
+
+describe('FlexmodelClient: subdomain routing mode', () => {
+    it('uses /api/open/{projectId} prefix in subdomain mode', async () => {
+        const fetchMock = mockFetch({total: 0, list: []})
+
+        const client = new FlexmodelClient({
+            baseURL: 'https://demo.example.com',
+            apiKey: 'fm_ak_test',
+            projectId: 'demo',
+            routingMode: 'subdomain',
+        })
+
+        await client.data.from('Student').findMany()
+
+        const url = new URL(fetchMock.mock.calls[0][0])
+        expect(url.pathname).toBe('/api/open/demo/models/Student/records')
+        expect(url.hostname).toBe('demo.example.com')
   })
 })
 
@@ -243,6 +269,24 @@ describe('FlexmodelClient: Authorization header', () => {
     const [, init] = fetchMock.mock.calls[0]
     expect(init.headers['Authorization']).toBe('Bearer fm_ak_test')
   })
+})
+
+describe('FlexmodelClient: functions namespace', () => {
+    it('invoke sends POST to /api/open/{projectId}/functions/{name}/invoke', async () => {
+        const fetchMock = mockFetch({result: 'ok'})
+
+        const client = new FlexmodelClient({
+            baseURL: 'http://localhost:8080',
+            apiKey: 'fm_ak_test',
+            projectId: 'demo',
+        })
+
+        await client.functions.invoke('myFn', {key: 'value'})
+
+        const url = new URL(fetchMock.mock.calls[0][0])
+        expect(url.pathname).toBe('/api/open/demo/functions/myFn/invoke')
+        expect(fetchMock.mock.calls[0][1].method).toBe('POST')
+    })
 })
 
 describe('data export', () => {
@@ -296,7 +340,7 @@ describe('configure()', () => {
     await data.from('Student').findMany()
 
     const [url] = fetchMock.mock.calls[0]
-    expect(url).toContain('/projects/configured-project/')
+      expect(url).toContain('/api/open/configured-project/')
   })
 })
 
@@ -309,4 +353,87 @@ describe('DataNamespace: schema<T>() type narrowing', () => {
     const typed = client.data.schema<{ Student: { id: number; name: string } }>()
     expect(typed).toBe(client.data)
   })
+})
+
+// ============================================================
+// FlexmodelAdminClient tests
+// ============================================================
+
+describe('FlexmodelAdminClient: constructor', () => {
+    it('creates admin client with all options', () => {
+        const admin = new FlexmodelAdminClient({
+            baseURL: 'http://localhost:8080',
+            apiKey: 'fm_ak_admin_test',
+            projectId: 'demo',
+        })
+        expect(admin).toBeInstanceOf(FlexmodelAdminClient)
+        expect(admin.data).toBeDefined()
+        expect(admin.projects).toBeDefined()
+        expect(admin.users).toBeDefined()
+        expect(admin.apiKeys).toBeDefined()
+        expect(admin.functions).toBeDefined()
+    })
+})
+
+describe('FlexmodelAdminClient: data uses admin path', () => {
+    it('findMany sends to /api/projects/{projectId}/...', async () => {
+        const fetchMock = mockFetch({total: 0, list: []})
+
+        const admin = new FlexmodelAdminClient({
+            baseURL: 'http://localhost:8080',
+            apiKey: 'fm_ak_admin_test',
+            projectId: 'demo',
+        })
+
+        await admin.data.from('Student').findMany()
+
+        const url = new URL(fetchMock.mock.calls[0][0])
+        expect(url.pathname).toBe('/api/projects/demo/models/Student/records')
+    })
+})
+
+describe('FlexmodelAdminClient: projects namespace', () => {
+    it('list sends GET to /api/projects', async () => {
+        const fetchMock = mockFetch([])
+
+        const admin = new FlexmodelAdminClient({
+            baseURL: 'http://localhost:8080',
+            apiKey: 'fm_ak_admin_test',
+        })
+
+        await admin.projects.list()
+
+        const url = new URL(fetchMock.mock.calls[0][0])
+        expect(url.pathname).toBe('/api/projects')
+        expect(fetchMock.mock.calls[0][1].method).toBe('GET')
+    })
+})
+
+describe('FlexmodelAdminClient: Authorization header', () => {
+    it('sends Bearer token in header', async () => {
+        const fetchMock = mockFetch({total: 0, list: []})
+
+        const admin = new FlexmodelAdminClient({
+            baseURL: 'http://localhost:8080',
+            apiKey: 'fm_ak_admin_test',
+            projectId: 'demo',
+        })
+
+        await admin.data.from('Student').findMany()
+
+        const [, init] = fetchMock.mock.calls[0]
+        expect(init.headers['Authorization']).toBe('Bearer fm_ak_admin_test')
+    })
+})
+
+describe('configureAdmin()', () => {
+    it('sets apiKey on admin singleton', async () => {
+        const fetchMock = mockFetch({total: 0, list: []})
+        configureAdmin({baseURL: 'http://localhost:8080', apiKey: 'fm_ak_admin_configured', projectId: 'demo'})
+
+        await adminClient.data.from('Student').findMany()
+
+        const [, init] = fetchMock.mock.calls[0]
+        expect(init.headers['Authorization']).toBe('Bearer fm_ak_admin_configured')
+    })
 })

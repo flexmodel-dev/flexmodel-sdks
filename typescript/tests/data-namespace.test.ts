@@ -5,7 +5,7 @@ import { HttpTransport } from '../src/http'
 
 function createNamespace(projectId = 'test-project') {
   const http = new HttpTransport('http://localhost:8080', 'fm_ak_test')
-  return new DataNamespace(http, projectId)
+    return new DataNamespace(http, (pid) => `/api/projects/${pid}`, projectId)
 }
 
 beforeEach(() => {

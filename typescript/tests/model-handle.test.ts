@@ -15,7 +15,7 @@ function mockFetch(responseBody: unknown = {}, status = 200) {
 
 function createHandle(modelName = 'Student', projectId = 'test-project') {
   const http = new HttpTransport('http://localhost:8080', 'fm_ak_test123')
-  return new ModelHandle(http, modelName, projectId)
+    return new ModelHandle(http, modelName, (pid) => `/api/projects/${pid}`, projectId)
 }
 
 beforeEach(() => {
@@ -384,7 +384,7 @@ describe('ModelHandle: missing projectId', () => {
   it('throws when projectId is not set', async () => {
     mockFetch({})
     const http = new HttpTransport('http://localhost:8080')
-    const handle = new ModelHandle(http, 'Student')
+      const handle = new ModelHandle(http, 'Student', (pid) => `/api/projects/${pid}`)
 
     await expect(handle.findMany()).rejects.toThrow('projectId is required')
   })
