@@ -52,4 +52,4 @@ export type {
   DeleteManyOptions,
 } from './types.js'
 export type { FilterFn } from './filter-builder.js'
-export type { Schema, RelationToOne, RelationToMany } from './type-helpers.js'
+export type {Schema, ModelRefToOne, ModelRefToMany} from './type-helpers.js'

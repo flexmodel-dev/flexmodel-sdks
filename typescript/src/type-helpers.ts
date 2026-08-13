@@ -15,7 +15,7 @@
 export type Schema<T extends Record<string, Record<string, unknown>> = Record<string, Record<string, unknown>>> = T
 
 /** 单值关联（外键 → 一条关联记录） */
-export type RelationToOne<T> = T & { _type: 'relation-to-one' }
+export type ModelRefToOne<T> = T & { _type: 'model-ref-to-one' }
 
 /** 多值关联（外键 → 关联记录数组） */
-export type RelationToMany<T> = T[] & { _type: 'relation-to-many' }
+export type ModelRefToMany<T> = T[] & { _type: 'model-ref-to-many' }

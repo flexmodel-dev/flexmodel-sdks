@@ -559,7 +559,7 @@ flexmodel-sdks/typescript/
 │   ├── http.ts               # HTTP 传输层（fetch wrapper）
 │   ├── types.ts              # 公共类型定义
 │   ├── errors.ts             # 错误类
-│   └── type-helpers.ts       # Schema<T>, RelationToOne<T>, RelationToMany<T>
+│   └── type-helpers.ts       # Schema<T>, ModelRefToOne<T>, ModelRefToMany<T>
 ├── tests/
 ├── package.json
 ├── tsconfig.json
