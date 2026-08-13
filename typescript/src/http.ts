@@ -45,11 +45,40 @@ export class HttpTransport {
     this.apiKey = apiKey
   }
 
+    /**
+     * 构建完整 URL（公开方法，供 StorageNamespace 等直接调用 fetch 时使用）。
+     */
+    buildUrl(path: string, params?: Record<string, string>): string {
+        const url = `${this.baseURL}${path}`
+        if (!params) return url
+        const searchParams = new URLSearchParams()
+        for (const [key, value] of Object.entries(params)) {
+            if (value !== undefined && value !== null) {
+                searchParams.set(key, value)
+            }
+        }
+        const qs = searchParams.toString()
+        return qs ? `${url}?${qs}` : url
+    }
+
+    /**
+     * 返回当前认证 headers（公开方法，供 StorageNamespace 等直接调用 fetch 时使用）。
+     */
+    authHeaders(): Record<string, string> {
+        const headers: Record<string, string> = {}
+        if (this.activeToken) {
+            headers['Authorization'] = `Bearer ${this.activeToken}`
+        } else if (this.apiKey) {
+            headers['Authorization'] = `Bearer ${this.apiKey}`
+        }
+        return headers
+    }
+
   /**
    * 发送 HTTP 请求。
    *
    * @param method  HTTP 方法（GET/POST/PUT/PATCH/DELETE）
-   * @param path    相对路径，如 /projects/demo/models/Student/records
+   * @param path    相对路径，如 /api/open/demo/models/Student/records
    * @param options 可选的 params / body / headers
    */
   async request<T>(method: string, path: string, options?: RequestOptions): Promise<T> {
@@ -58,19 +87,14 @@ export class HttpTransport {
     const headers: Record<string, string> = {
       'content-type': 'application/json',
       accept: 'application/json',
+        ...this.authHeaders(),
       ...options?.headers,
-    }
-
-    if (this.activeToken) {
-      headers['Authorization'] = `Bearer ${this.activeToken}`
-    } else if (this.apiKey) {
-      headers['Authorization'] = `Bearer ${this.apiKey}`
     }
 
     const init: RequestInit = { method, headers }
 
     if (options?.body !== undefined) {
-      init.body = JSON.stringify(options.body)
+        init.body = typeof options.body === 'string' ? options.body : JSON.stringify(options.body)
     }
 
     const response = await fetch(url, init)
@@ -98,19 +122,6 @@ export class HttpTransport {
     }
 
     return response.json() as Promise<T>
-  }
-
-  private buildUrl(path: string, params?: Record<string, string>): string {
-    const url = `${this.baseURL}${path}`
-    if (!params) return url
-    const searchParams = new URLSearchParams()
-    for (const [key, value] of Object.entries(params)) {
-      if (value !== undefined && value !== null) {
-        searchParams.set(key, value)
-      }
-    }
-    const qs = searchParams.toString()
-    return qs ? `${url}?${qs}` : url
   }
 }
 

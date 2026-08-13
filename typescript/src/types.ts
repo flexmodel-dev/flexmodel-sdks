@@ -10,6 +10,8 @@ export interface FlexmodelClientOptions {
   apiKey?: string
   /** 默认项目 ID，数据 API 使用，可在 per-call 时通过 .project() 覆盖 */
   projectId?: string
+    /** 路由模式：path（默认）或 subdomain。subdomain 模式下 projectId 从 Host 提取，路径不含 /open/{projectId} 前缀 */
+    routingMode?: 'path' | 'subdomain'
 }
 
 /** 分页响应 DTO，对应后端 PageDTO */

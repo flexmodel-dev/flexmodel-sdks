@@ -15,7 +15,7 @@ function mockFetch(responseBody: unknown = {}, status = 200) {
 
 function createBuilder(modelName = 'Student', projectId = 'test-project') {
   const http = new HttpTransport('http://localhost:8080', 'fm_ak_test123')
-  return new FluentQueryBuilder(http, modelName, projectId)
+    return new FluentQueryBuilder(http, modelName, projectId, (pid) => `/api/projects/${pid}`)
 }
 
 beforeEach(() => {
@@ -312,7 +312,7 @@ describe('FluentQueryBuilder: via ModelHandle.query()', () => {
       .execute()
 
     const url = new URL(fetchMock.mock.calls[0][0])
-    expect(url.pathname).toBe('/api/projects/demo/models/Student/records')
+      expect(url.pathname).toBe('/api/open/demo/models/Student/records')
     expect(url.searchParams.get('page')).toBe('1')
     expect(url.searchParams.get('size')).toBe('20')
     expect(url.searchParams.get('expand')).toBe('class,teacher')

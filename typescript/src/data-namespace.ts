@@ -8,6 +8,7 @@
 // ============================================================
 
 import type { HttpTransport } from './http.js'
+import type {ProjectBasePathBuilder} from './model-handle.js'
 import { ModelHandle } from './model-handle.js'
 
 type SchemaMap = Record<string, Record<string, unknown>>
@@ -19,17 +20,19 @@ type SchemaMap = Record<string, Record<string, unknown>>
  * // V1: 显式选模型
  * const students = await client.data.from('Student').findMany({ where: { age: { _eq: 18 } } })
  *
- * // Proxy 访问（运行时等价于 from()）
+ * // V1: Proxy 简写
  * const students = await client.data.Student.findMany({ where: { age: { _eq: 18 } } })
  */
 export class DataNamespace<TSchema extends SchemaMap = SchemaMap> {
   private readonly http: HttpTransport
+    private readonly projectBasePath: ProjectBasePathBuilder
   private defaultProjectId?: string
   private readonly models = new Map<string, ModelHandle<Record<string, unknown>>>()
   private readonly proxy: DataNamespace<TSchema> & { [K in keyof TSchema]: ModelHandle<TSchema[K]> }
 
-  constructor(http: HttpTransport, defaultProjectId?: string) {
+    constructor(http: HttpTransport, projectBasePath: ProjectBasePathBuilder, defaultProjectId?: string) {
     this.http = http
+        this.projectBasePath = projectBasePath
     this.defaultProjectId = defaultProjectId
     this.proxy = this.createProxy()
   }
@@ -55,7 +58,7 @@ export class DataNamespace<TSchema extends SchemaMap = SchemaMap> {
     const cached = this.models.get(modelName)
     if (cached) return cached as ModelHandle<TModel>
 
-    const handle = new ModelHandle<TModel>(this.http, modelName, this.defaultProjectId)
+      const handle = new ModelHandle<TModel>(this.http, modelName, this.projectBasePath, this.defaultProjectId)
     this.models.set(modelName, handle as ModelHandle<Record<string, unknown>>)
     return handle
   }

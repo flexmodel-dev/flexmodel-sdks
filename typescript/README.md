@@ -1,6 +1,18 @@
 # @flexmodel/sdk
 
-Flexmodel TypeScript SDK — 模型命名空间 + 选项对象 API，通过 `client.data` 对数据层进行 CRUD 操作，链式构建器用于复杂查询场景。
+Flexmodel TypeScript SDK — 面向终端用户（Open API）和管理后台（Admin API）的统一客户端，提供数据 CRUD、边缘函数调用、对象存储、GraphQL
+以及项目管理能力。
+
+## 架构概览
+
+SDK 分为两个客户端，对应后端两套 API surface：
+
+| 客户端                 | API surface | 路径前缀                    | 认证方式                                   | 用途                              |
+|------------------------|-------------|-----------------------------|--------------------------------------------|-----------------------------------|
+| `FlexmodelClient`      | Open API    | `/api/open/{projectId}`     | open scope API Key、IdP Bearer token、匿名 | 终端用户：前端应用、边缘函数      |
+| `FlexmodelAdminClient` | Admin API   | `/api/projects/{projectId}` | admin scope API Key、系统 JWT              | 管理后台：项目管理、用户、API Key |
+
+> 子域名路由模式下，Open client 路径不含 `/api/open/{projectId}` 前缀（projectId 从 Host 提取），详见 [路由模式](#路由模式)。
 
 ## 安装
 
@@ -14,14 +26,194 @@ pnpm add @flexmodel/sdk
 
 ## 快速开始
 
+### Open API（终端用户）
+
 ```typescript
 import { FlexmodelClient } from '@flexmodel/sdk'
 
 const client = new FlexmodelClient({
-  apiKey: 'fm_ak_xxxxx',
+  apiKey: 'fm_ak_open_xxxxx',   // open scope API Key
   projectId: 'my-project',
 })
 
+// 数据查询
+const { list, total } = await client.data.from('Student').findMany({
+  where: { classId: { _eq: 1 }, age: { _gt: 15 } },
+  orderBy: 'name',
+  page: 1,
+  size: 20,
+})
+
+// 调用边缘函数（直连 Deno Runtime）
+const result = await client.functions.invoke('myFn', { key: 'value' })
+
+// 上传文件
+await client.storage.upload('my-bucket', 'photo.jpg', fileBlob)
+
+// GraphQL 查询
+const { data } = await client.graphql(`{ Student { id name } }`)
+```
+
+### Admin API（管理后台）
+
+```typescript
+import { FlexmodelAdminClient } from '@flexmodel/sdk'
+
+const admin = new FlexmodelAdminClient({
+  apiKey: 'fm_ak_admin_xxxxx',   // admin scope API Key
+  projectId: 'my-project',
+})
+
+// 管理操作
+const projects = await admin.projects.list()
+const users = await admin.users.list()
+const apiKeys = await admin.apiKeys.list()
+
+// 管理端数据 CRUD（admin 路径）
+const students = await admin.data.from('Student').findMany()
+
+// 部署边缘函数
+await admin.functions.deploy('my-project', 'myFn', {
+  sourceFiles: { 'index.ts': 'export default async (req) => req.json()' },
+})
+```
+
+## 认证
+
+### API Key（scope 区分）
+
+API Key 通过 `scope` 字段区分权限范围，格式为 `fm_ak_{scope}_{random}`：
+
+- `fm_ak_open_xxx` — open scope，可访问 Open API（终端用户场景）
+- `fm_ak_admin_xxx` — admin scope，可访问 Admin API（管理场景）
+
+```typescript
+// Open API
+const client = new FlexmodelClient({ apiKey: 'fm_ak_open_xxx', projectId: 'demo' })
+
+// Admin API
+const admin = new FlexmodelAdminClient({ apiKey: 'fm_ak_admin_xxx' })
+```
+
+SDK 自动将 API Key 注入为 `Authorization: Bearer fm_ak_xxx` 请求头。跨 surface 的凭证会被后端拒绝（open key 不能访问 admin
+API，反之亦然）。
+
+### IdP Bearer token（Open API）
+
+对于配置了项目 IdP（OIDC）的场景，可直接传入 IdP 签发的 token，优先级高于 apiKey：
+
+```typescript
+const client = new FlexmodelClient({ projectId: 'demo' })
+client.setAuthToken('idp-issued-jwt-token')
+
+await client.data.from('Student').findMany()
+```
+
+### 系统 JWT（Admin API）
+
+管理后台用户登录后获得的 JWT：
+
+```typescript
+const admin = new FlexmodelAdminClient({ projectId: 'demo' })
+admin.setAuthToken('system-jwt-token')
+```
+
+### 匿名访问
+
+当项目未配置 IdP 时，Open API 允许匿名访问（无需任何凭证）：
+
+```typescript
+const client = new FlexmodelClient({ projectId: 'demo' })
+// 直接调用，后端判定为 anonymous
+```
+
+## 客户端初始化
+
+### FlexmodelClient（Open API）
+
+```typescript
+new FlexmodelClient(options?: FlexmodelClientOptions)
+```
+
+| 参数          | 类型                    | 必填 | 说明                                       |
+|---------------|-------------------------|------|--------------------------------------------|
+| `baseURL`     | `string`                | 否   | API 地址，浏览器默认同源，Node/Deno 需提供 |
+| `apiKey`      | `string`                | 否   | open scope API Key                         |
+| `authToken`   | `string`                | 否   | IdP Bearer token（优先级高于 apiKey）      |
+| `projectId`   | `string`                | 否   | 默认项目 ID                                |
+| `routingMode` | `'path' \| 'subdomain'` | 否   | 路由模式，默认 `path`                      |
+
+### FlexmodelAdminClient（Admin API）
+
+```typescript
+new FlexmodelAdminClient(options?: AdminClientOptions)
+```
+
+| 参数        | 类型     | 必填 | 说明                          |
+|-------------|----------|------|-------------------------------|
+| `baseURL`   | `string` | 否   | API 地址                      |
+| `apiKey`    | `string` | 否   | admin scope API Key           |
+| `authToken` | `string` | 否   | 系统 JWT（优先级高于 apiKey） |
+| `projectId` | `string` | 否   | 默认项目 ID                   |
+
+## 路由模式
+
+### path 模式（默认）
+
+多租户资源通过路径段访问，SDK 路径含 `/api/open/{projectId}` 前缀：
+
+```
+数据:    /api/open/{projectId}/models/{model}/records
+存储:    /api/open/{projectId}/buckets/{bucket}/objects
+GraphQL: /api/open/{projectId}/graphql
+函数:    /open/{projectId}/functions/{name}  → Deno Runtime 直连
+```
+
+### subdomain 模式
+
+projectId 从 Host 提取，SDK 路径不含前缀：
+
+```typescript
+const client = new FlexmodelClient({
+  baseURL: 'https://demo.example.com',
+  apiKey: 'fm_ak_open_xxx',
+  projectId: 'demo',
+  routingMode: 'subdomain',
+})
+
+// 路径为 /models/Student/records（不含 /api/open/demo）
+await client.data.from('Student').findMany()
+
+// 函数直调路径为 /functions/myFn
+await client.functions.invoke('myFn', {})
+```
+
+## 数据操作命名空间
+
+两个客户端都提供 `data` 命名空间，路径前缀不同（open → `/api/open`，admin → `/api/projects`），API 完全一致。
+
+### `client.data.from(model)`
+
+显式选择目标模型，返回 `ModelHandle`：
+
+```typescript
+const handle = client.data.from('Student')
+await handle.findMany({ where: { age: { _eq: 18 } } })
+```
+
+### `client.data.Student`（Proxy 属性访问）
+
+Proxy 拦截属性访问，运行时等价于 `from()`：
+
+```typescript
+await client.data.Student.findMany({ where: { age: { _eq: 18 } } })
+```
+
+通过 `schema<T>()` 获得模型级类型推断后，IDE 自动补全模型名和字段名。
+
+### CRUD 示例
+
+```typescript
 // 查询
 const { list, total } = await client.data.from('Student').findMany({
   where: { classId: { _eq: 1 }, age: { _gt: 15 } },
@@ -64,89 +256,21 @@ await client.data.from('Student').deleteMany({ ids: [1, 2, 3] })
 const count = await client.data.from('Student').count({ where: { age: { _gt: 18 } } })
 ```
 
-## 认证
+### ModelHandle 便捷方法
 
-V1 仅支持 **API Key** 认证：
-
-```typescript
-const client = new FlexmodelClient({
-  apiKey: 'fm_ak_xxxxx',  // fm_ak_ 前缀
-  projectId: 'my-project',
-})
-```
-
-SDK 自动将 API Key 注入为 `Authorization: Bearer fm_ak_xxxxx` 请求头。
-
-## 客户端初始化
-
-```typescript
-new FlexmodelClient(options?: FlexmodelClientOptions)
-```
-
-| 参数 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| `baseURL` | `string` | 否 | API 地址，浏览器默认同源（`window.location.origin`），Node/Deno 需提供 |
-| `apiKey` | `string` | 否 | API Key，提供后所有请求自动注入认证头 |
-| `projectId` | `string` | 否 | 数据 API 的默认项目 ID，可在 per-call 时通过 `.project()` 覆盖 |
-
-```typescript
-// 最简用法（浏览器同源）
-const client = new FlexmodelClient({ apiKey: 'fm_ak_xxx', projectId: 'demo' })
-
-// 跨域场景
-const client = new FlexmodelClient({
-  baseURL: 'https://api.example.com',
-  apiKey: 'fm_ak_xxx',
-  projectId: 'demo',
-})
-```
-
-## 数据操作命名空间
-
-所有数据 CRUD 通过 `client.data` 命名空间访问：
-
-### `client.data.from(model)`
-
-显式选择目标模型，返回 `ModelHandle`：
-
-```typescript
-const handle = client.data.from('Student')
-await handle.findMany({ where: { age: { _eq: 18 } } })
-```
-
-### `client.data.Student`（Proxy 属性访问）
-
-Proxy 拦截属性访问，运行时等价于 `from()`：
-
-```typescript
-// 等价于 client.data.from('Student')
-await client.data.Student.findMany({ where: { age: { _eq: 18 } } })
-```
-
-V2+ 提供 schema 定义后，IDE 将自动补全模型名和字段名。
-
-### `project()` 覆盖 projectId
-
-```typescript
-await client.data.from('Student').project('other-project').findMany({})
-```
-
-## ModelHandle 便捷方法
-
-| 方法 | HTTP | 说明 |
-|------|------|------|
-| `.findMany(opts?)` | `GET` | 分页查询，返回 `PageDTO<T>` |
-| `.findOne(id, opts?)` | `GET` | 按 ID 获取单条记录 |
-| `.create(data)` | `POST` | 创建单条记录 |
-| `.create(data[])` | `POST` | 批量创建记录（调用 /batch 端点） |
-| `.createMany(data[])` | `POST` | 批量创建记录，返回 `T[]` |
-| `.update(id, { data })` | `PUT` | 全量更新 |
-| `.updateMany({ data })` | `PUT` | 批量更新，每条记录必须含 id |
-| `.merge(id, { data })` | `PATCH` | 部分更新 |
-| `.delete(id)` | `DELETE` | 删除记录 |
-| `.deleteMany({ ids })` | `DELETE` | 批量删除，返回删除数量 |
-| `.count(opts?)` | `GET` | 计数，返回 `number` |
-| `.query()` | — | 返回链式构建器（高级路径） |
+| 方法                    | HTTP     | 说明                        |
+|-------------------------|----------|-----------------------------|
+| `.findMany(opts?)`      | `GET`    | 分页查询，返回 `PageDTO<T>` |
+| `.findOne(id, opts?)`   | `GET`    | 按 ID 获取单条记录          |
+| `.create(data)`         | `POST`   | 创建单条记录                |
+| `.createMany(data[])`   | `POST`   | 批量创建记录，返回 `T[]`    |
+| `.update(id, { data })` | `PUT`    | 全量更新                    |
+| `.updateMany({ data })` | `PUT`    | 批量更新，每条记录必须含 id |
+| `.merge(id, { data })`  | `PATCH`  | 部分更新                    |
+| `.delete(id)`           | `DELETE` | 删除记录                    |
+| `.deleteMany({ ids })`  | `DELETE` | 批量删除                    |
+| `.count(opts?)`         | `GET`    | 计数，返回 `number`         |
+| `.query()`              | —        | 返回链式构建器（高级路径）  |
 
 ### findMany 选项
 
@@ -173,112 +297,121 @@ await client.data.from('Student').findMany({
 })
 ```
 
-**关联加载简写**：`'class,teacher'` 或 `['class', 'teacher']`。
+## 边缘函数（Functions）
 
-### findOne 选项
+Open client 的 `functions` 命名空间直连 Deno Runtime 调用边缘函数，不经过 Java 代理。凭证由 Deno 通过 Java
+`/api/edge/validate` 校验。
 
 ```typescript
-await client.data.from('Student').findOne('001', { expand: ['classId'] })
+// 直调 Deno Runtime
+const result = await client.functions.invoke('myFn', { key: 'value' })
 ```
 
-### 创建
+| 路由模式  | 调用路径                                      |
+|-----------|-----------------------------------------------|
+| path      | `{baseURL}/open/{projectId}/functions/{name}` |
+| subdomain | `{baseURL}/functions/{name}`                  |
+
+> Admin client 的 `functions` 命名空间是管理操作（deploy/delete/list/get），不含 invoke。
+
+## 对象存储（Storage）
+
+Open client 的 `storage` 命名空间提供对象读写：
 
 ```typescript
-// 单条
-const created = await client.data.from('Student').create({ name: 'Alice', age: 16 })
+// 列出对象
+const files = await client.storage.list('my-bucket', 'photos/')
 
-// 批量（传入数组自动调用 /batch 端点）
-const batch = await client.data.from('Student').create([
-  { name: 'Alice', age: 16 },
-  { name: 'Bob', age: 17 },
-])
+// 上传
+await client.storage.upload('my-bucket', 'photo.jpg', fileBlob)
 
-// 显式批量创建
-const batch2 = await client.data.from('Student').createMany([
-  { name: 'Alice', age: 16 },
-  { name: 'Bob', age: 17 },
-])
+// 下载
+const blob = await client.storage.download('my-bucket', 'photo.jpg')
+
+// 获取元数据
+const meta = await client.storage.head('my-bucket', 'photo.jpg')
+
+// 删除
+await client.storage.delete('my-bucket', 'photo.jpg')
 ```
 
-### 批量更新
+## GraphQL
 
-每条记录必须包含 `id` 字段：
+Open client 的 `graphql` 命名空间执行 GraphQL 查询：
 
 ```typescript
-const updated = await client.data.from('Student').updateMany({
-  data: [
-    { id: 1, name: 'Alicia' },
-    { id: 2, name: 'Bob Updated' },
-  ],
+const result = await client.graphql(`{ Student { id name age } }`)
+
+// 带变量
+const result = await client.graphql(
+  `query GetStudent($id: ID!) { Student(id: $id) { name } }`,
+  { id: '001' },
+)
+```
+
+## 管理命名空间（Admin API）
+
+`FlexmodelAdminClient` 提供以下管理命名空间：
+
+### `admin.projects`
+
+```typescript
+const projects = await admin.projects.list()
+const project = await admin.projects.get('demo')
+await admin.projects.create({ name: 'New Project' })
+await admin.projects.update('demo', { name: 'Updated' })
+await admin.projects.delete('demo')
+```
+
+### `admin.users`
+
+```typescript
+const users = await admin.users.list()
+await admin.users.create({ username: 'alice' })
+await admin.users.delete('user-001')
+```
+
+### `admin.apiKeys`
+
+```typescript
+const apiKeys = await admin.apiKeys.list()
+const key = await admin.apiKeys.create({ name: 'my-key', scope: 'open', readOnly: false })
+await admin.apiKeys.regenerate('key-id')
+await admin.apiKeys.delete('key-id')
+```
+
+### `admin.functions`（管理操作）
+
+```typescript
+const fns = await admin.functions.list('demo')
+const fn = await admin.functions.get('demo', 'myFn')
+await admin.functions.deploy('demo', 'myFn', {
+  sourceFiles: { 'index.ts': 'export default async (req) => req.json()' },
+})
+await admin.functions.delete('demo', 'myFn')
+```
+
+## 过滤器
+
+### 操作符
+
+| 类别   | 操作符                                               |
+|--------|------------------------------------------------------|
+| 比较   | `_eq` `_ne` `_gt` `_gte` `_lt` `_lte`                |
+| 集合   | `_in` `_nin` `_between` `_notBetween`                |
+| 字符串 | `_contains` `_notContains` `_startsWith` `_endsWith` |
+| 空值   | `_null` `_notNull`                                   |
+| 逻辑   | `_and` `_or`                                         |
+
+```typescript
+await client.data.from('Student').findMany({
+  where: {
+    _and: [{ classId: { _eq: 1 } }, { age: { _gt: 15 } }],
+  },
 })
 ```
 
-### 批量删除
-
-```typescript
-const deletedCount = await client.data.from('Student').deleteMany({ ids: [1, 2, 3] })
-```
-
-> 批量操作上限为 **200 条**记录，超出将返回 HTTP 400 错误。
-
-### 计数
-
-```typescript
-const total = await client.data.from('Student').count({ where: { age: { _gt: 18 } } })
-```
-
-## 过滤器 DSL
-
-`where` 选项使用 JSON 过滤器 DSL，直接对应后端 `ConditionOperator`：
-
-### 字段操作符
-
-| 操作符 | 后端 operator | 示例 |
-|--------|-------------|------|
-| `_eq` | `EQ` | `{ age: { _eq: 18 } }` |
-| `_ne` | `NE` | `{ status: { _ne: 'disabled' } }` |
-| `_gt` | `GT` | `{ age: { _gt: 15 } }` |
-| `_gte` | `GTE` | `{ score: { _gte: 60 } }` |
-| `_lt` | `LT` | `{ age: { _lt: 18 } }` |
-| `_lte` | `LTE` | `{ price: { _lte: 100 } }` |
-| `_in` | `IN` | `{ role: { _in: ['admin', 'user'] } }` |
-| `_nin` | `NIN` | `{ status: { _nin: ['deleted'] } }` |
-| `_between` | `BETWEEN` | `{ age: { _between: [10, 20] } }` |
-| `_contains` | `CONTAINS` | `{ name: { _contains: 'li' } }` |
-| `_not_contains` | `NOT_CONTAINS` | `{ bio: { _not_contains: 'spam' } }` |
-| `_starts_with` | `STARTS_WITH` | `{ email: { _starts_with: 'a@' } }` |
-| `_ends_with` | `ENDS_WITH` | `{ email: { _ends_with: '.com' } }` |
-
-### 逻辑组合
-
-多字段自动 **AND**（并列字段）：
-
-```typescript
-{ classId: { _eq: 1 }, age: { _gt: 15 } }
-// → 两个条件同时满足
-```
-
-显式逻辑操作符：
-
-```typescript
-// OR
-{ _or: [{ classId: { _eq: 1 } }, { age: { _gt: 15 } }] }
-
-// AND
-{ _and: [{ classId: { _eq: 1 } }, { age: { _gt: 15 } }] }
-
-// 嵌套组合
-{
-  _or: [
-    { _and: [{ classId: { _eq: 1 } }, { age: { _gt: 15 } }] },
-    { _and: [{ classId: { _eq: 2 } }, { age: { _lt: 12 } }] },
-  ]
-}
-```
-
 ### 便捷函数式构造
-
-SDK 提供 `filter-builder` 中的独立函数，用于在代码中动态构建过滤条件：
 
 ```typescript
 import { filterEq, filterGt, filterOr, filterAnd } from '@flexmodel/sdk'
@@ -326,17 +459,32 @@ const result = await client.data.from('Student').query()
 | **终端方法** | `.execute()` | 执行，返回取决于操作类型 |
 | | `.single()` | 获取第一条，无匹配返回 null |
 
-### where() 回调
+## 单例与便捷导出
 
-链式构建器中的 `where()` 接收 `FilterFn` 对象，提供与 `filter-builder` 相同的函数：
+SDK 预初始化了两个单例，适合在浏览器/边缘函数中直接使用：
 
 ```typescript
-client.data.from('Student').query().where((f) =>
-  f.or(
-    f.and(f.eq('classId', 1), f.gt('age', 15)),
-    f.and(f.eq('classId', 2), f.lt('age', 12)),
-  )
-).execute()
+import { flexmodelClient, adminClient, configure, configureAdmin, data } from '@flexmodel/sdk'
+
+// 配置 Open API 单例
+configure({
+  baseURL: 'https://api.example.com',
+  apiKey: 'fm_ak_open_xxx',
+  projectId: 'demo',
+})
+
+// 使用 data 便捷导出（等价于 flexmodelClient.data）
+const students = await data.Student.findMany()
+
+// 调用函数
+const result = await flexmodelClient.functions.invoke('myFn', {})
+
+// 配置 Admin API 单例
+configureAdmin({
+  baseURL: 'https://api.example.com',
+  apiKey: 'fm_ak_admin_xxx',
+})
+const projects = await adminClient.projects.list()
 ```
 
 ## 类型安全
@@ -360,15 +508,6 @@ const db = client.schema<MySchema>()
 // db.data.Student 有类型推断
 db.data.Student.findMany({ where: { age: { _eq: 18 } } })
 db.data.Student.findOne('001')
-
-// db.data.from('Student') 同样有类型推断
-db.data.from('Student').findMany({ where: { age: { _eq: 18 } } })
-```
-
-不使用 schema 也可用（字段名为 `string`，模型为 `Record<string, unknown>`）：
-
-```typescript
-client.data.from('Student').findMany({ where: { age: { _eq: 18 } } })
 ```
 
 ## 错误处理
@@ -380,11 +519,10 @@ try {
   await client.data.from('Student').findOne(999)
 } catch (err) {
   if (err instanceof FlexmodelApiError) {
-    // { status: 404, code: -1, message: 'Record not found', details: ... }
     console.log(err.status, err.code, err.message)
   }
   if (err instanceof FlexmodelAuthError) {
-    // API Key 无效或无权限访问该项目
+    // API Key 无效或无权限
     console.log(err.message)
   }
 }
@@ -400,23 +538,27 @@ try {
 SDK 零外部依赖，仅使用 `fetch` 等标准 API：
 - **浏览器** — 直接可用
 - **Node.js** — Node 18+ 已内置 fetch
-- **Deno** — 直接可用
+- **Deno** — 直接可用（边缘函数 Worker 中使用）
 
 ## 模块结构
 
 ```
-flexmodel-sdks/
+flexmodel-sdks/typescript/
 ├── src/
 │   ├── index.ts              # 主入口，导出所有公共 API
-│   ├── client.ts             # FlexmodelClient — 泛型客户端
+│   ├── client.ts             # FlexmodelClient + FlexmodelAdminClient + 单例
 │   ├── data-namespace.ts     # DataNamespace — Proxy 命名空间
 │   ├── model-handle.ts       # ModelHandle — 便捷 CRUD 方法
-│   ├── query-builder.ts      # FluentQueryBuilder — 链式构建器（高级路径）
+│   ├── query-builder.ts      # FluentQueryBuilder — 链式构建器
 │   ├── filter-builder.ts     # 过滤器构造函数 + FilterFn
 │   ├── filter-serializer.ts  # 过滤器/排序序列化
+│   ├── functions-namespace.ts # 边缘函数直调（Open API）
+│   ├── storage-namespace.ts  # 对象存储（Open API）
+│   ├── graphql-namespace.ts  # GraphQL 查询（Open API）
+│   ├── admin-namespaces.ts   # 管理命名空间：projects/users/apiKeys/functions
+│   ├── http.ts               # HTTP 传输层（fetch wrapper）
 │   ├── types.ts              # 公共类型定义
 │   ├── errors.ts             # 错误类
-│   ├── http.ts               # HTTP 传输层（fetch wrapper）
 │   └── type-helpers.ts       # Schema<T>, RelationToOne<T>, RelationToMany<T>
 ├── tests/
 ├── package.json
