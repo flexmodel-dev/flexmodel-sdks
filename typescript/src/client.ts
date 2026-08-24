@@ -12,13 +12,34 @@ import {ModelHandle, type ProjectBasePathBuilder} from './model-handle.js'
 import {FunctionsNamespace} from './functions-namespace.js'
 import {StorageNamespace, type FileItem} from './storage-namespace.js'
 import {GraphQLNamespace, type GraphQLResult} from './graphql-namespace.js'
+import {FlowNamespace, OpenFlowNamespace} from './flow-namespace.js'
 import {
-    ProjectsNamespace, UsersNamespace, ApiKeysNamespace, AdminFunctionsNamespace,
+    ProjectsNamespace, UsersNamespace, ApiKeysNamespace, AdminFunctionsNamespace, BucketsNamespace,
     type Project, type User, type ApiKey, type CreateApiKeyRequest, type CreateProjectRequest,
+    type Bucket,
 } from './admin-namespaces.js'
 import type { FlexmodelClientOptions } from './types.js'
 
 type SchemaMap = Record<string, Record<string, unknown>>
+
+/** Open client 的 project-scoped 视图：选定项目后暴露的命名空间集合（不含全局管理命名空间） */
+export interface OpenProjectScoped<TSchema extends SchemaMap = SchemaMap> {
+    readonly data: DataNamespace<TSchema> & { [K in keyof TSchema]: ModelHandle<TSchema[K]> }
+    readonly functions: FunctionsNamespace
+    readonly storage: StorageNamespace
+    readonly graphql: GraphQLNamespace
+    readonly flow: OpenFlowNamespace
+}
+
+/** Admin client 的 project-scoped 视图：选定项目后暴露的命名空间集合（不含 projects/users/apiKeys） */
+export interface AdminProjectScoped<TSchema extends SchemaMap = SchemaMap> {
+    readonly data: DataNamespace<TSchema> & { [K in keyof TSchema]: ModelHandle<TSchema[K]> }
+    readonly functions: AdminFunctionsNamespace
+    readonly storage: StorageNamespace
+    readonly graphql: GraphQLNamespace
+    readonly buckets: BucketsNamespace
+    readonly flow: FlowNamespace
+}
 
 /** configure() 的配置选项，扩展 FlexmodelClientOptions 增加 authToken */
 export interface ConfigureOptions extends FlexmodelClientOptions {
@@ -92,10 +113,13 @@ export class FlexmodelClient<
     /** GraphQL 命名空间 */
     readonly graphql: GraphQLNamespace
 
+    /** 服务编排命名空间（运行态：实例查询/执行，不含设计态接口） */
+    readonly flow: OpenFlowNamespace
+
   constructor(options: FlexmodelClientOptions = {}) {
-    const baseURL = options.baseURL ?? this.getDefaultBaseURL()
-    this.http = new HttpTransport(baseURL, options.apiKey)
-    this.defaultProjectId = options.projectId
+      const baseURL = options.baseURL ?? this.getDefaultBaseURL()
+      this.http = new HttpTransport(baseURL, options.apiKey)
+      this.defaultProjectId = options.projectId
       this.projectBasePath = openPathBuilder
 
       this.namespace = new DataNamespace<TSchema>(this.http, this.projectBasePath, this.defaultProjectId)
@@ -106,7 +130,27 @@ export class FlexmodelClient<
       this.functions = this.functionsNs
       this.storage = this.storageNs
       this.graphql = this.graphqlNs
+      this.flow = new OpenFlowNamespace(this.http, this.projectBasePath, this.defaultProjectId)
   }
+
+    /**
+     * 选定项目，返回 project-scoped 视图。视图中的所有命名空间绑定到指定 projectId，
+     * 不影响本实例的默认 projectId。
+     *
+     * @example
+     * const demo = client.project('demo')
+     * await demo.data.Student.findMany()
+     * await demo.flow.execution.start({ flowModuleId: 'fm_001' })
+     */
+    project(projectId: string): OpenProjectScoped<TSchema> {
+        return {
+            data: new DataNamespace<TSchema>(this.http, this.projectBasePath, projectId).asProxy(),
+            functions: new FunctionsNamespace(this.http, this.projectBasePath, projectId),
+            storage: new StorageNamespace(this.http, this.projectBasePath, projectId),
+            graphql: new GraphQLNamespace(this.http, this.projectBasePath, projectId),
+            flow: new OpenFlowNamespace(this.http, this.projectBasePath, projectId),
+        }
+    }
 
   /**
    * 创建带类型约束的客户端实例。
@@ -140,6 +184,7 @@ export class FlexmodelClient<
       this.functionsNs.updateDefaultProjectId(projectId)
       this.storageNs.updateDefaultProjectId(projectId)
       this.graphqlNs.updateDefaultProjectId(projectId)
+      this.flow.updateDefaultProjectId(projectId)
   }
 
     /** 浏览器环境下默认同源，Node/Deno 需显式提供 baseURL */
@@ -193,6 +238,18 @@ export class FlexmodelAdminClient<
     /** 函数管理命名空间（deploy/delete/list） */
     readonly functions: AdminFunctionsNamespace
 
+    /** 对象存储命名空间（对象级操作，admin 路径） */
+    readonly storage: StorageNamespace
+
+    /** GraphQL 命名空间（admin 路径） */
+    readonly graphql: GraphQLNamespace
+
+    /** Bucket 管理命名空间（admin 路径） */
+    readonly buckets: BucketsNamespace
+
+    /** 服务编排命名空间（流程定义/实例/执行） */
+    readonly flow: FlowNamespace
+
     constructor(options: AdminClientOptions = {}) {
         const baseURL = options.baseURL ?? this.getDefaultBaseURL()
         this.http = new HttpTransport(baseURL, options.apiKey)
@@ -204,7 +261,32 @@ export class FlexmodelAdminClient<
         this.projects = new ProjectsNamespace(this.http)
         this.users = new UsersNamespace(this.http)
         this.apiKeys = new ApiKeysNamespace(this.http)
-        this.functions = new AdminFunctionsNamespace(this.http)
+        this.functions = new AdminFunctionsNamespace(this.http, adminPathBuilder, this.defaultProjectId)
+        this.storage = new StorageNamespace(this.http, adminPathBuilder, this.defaultProjectId)
+        this.graphql = new GraphQLNamespace(this.http, adminPathBuilder, this.defaultProjectId)
+        this.buckets = new BucketsNamespace(this.http, adminPathBuilder, this.defaultProjectId)
+        this.flow = new FlowNamespace(this.http, adminPathBuilder, this.defaultProjectId)
+    }
+
+    /**
+     * 选定项目，返回 project-scoped 视图。视图中的所有命名空间绑定到指定 projectId，
+     * 不影响本实例的默认 projectId。不含 projects/users/apiKeys 等全局管理命名空间。
+     *
+     * @example
+     * const demo = admin.project('demo')
+     * await demo.functions.deploy('myFn', { 'index.ts': '...' })
+     * await demo.flow.definitions.deploy('fm_001')
+     * await demo.buckets.create({ name: 'my-bucket' })
+     */
+    project(projectId: string): AdminProjectScoped<TSchema> {
+        return {
+            data: new DataNamespace<TSchema>(this.http, adminPathBuilder, projectId).asProxy(),
+            functions: new AdminFunctionsNamespace(this.http, adminPathBuilder, projectId),
+            storage: new StorageNamespace(this.http, adminPathBuilder, projectId),
+            graphql: new GraphQLNamespace(this.http, adminPathBuilder, projectId),
+            buckets: new BucketsNamespace(this.http, adminPathBuilder, projectId),
+            flow: new FlowNamespace(this.http, adminPathBuilder, projectId),
+        }
     }
 
     /** 创建带类型约束的客户端实例。 */
@@ -231,6 +313,11 @@ export class FlexmodelAdminClient<
   setProjectId(projectId?: string): void {
     this.defaultProjectId = projectId
     this.namespace.updateDefaultProjectId(projectId)
+        this.functions.updateDefaultProjectId(projectId)
+        this.storage.updateDefaultProjectId(projectId)
+        this.graphql.updateDefaultProjectId(projectId)
+        this.flow.updateDefaultProjectId(projectId)
+        this.buckets.updateDefaultProjectId(projectId)
   }
 
   private getDefaultBaseURL(): string {

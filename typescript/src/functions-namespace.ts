@@ -27,10 +27,10 @@ export class FunctionsNamespace {
         this.defaultProjectId = projectId
     }
 
-    private resolveProjectId(projectId?: string): string {
-        const pid = projectId ?? this.defaultProjectId
+    private resolveProjectId(): string {
+        const pid = this.defaultProjectId
         if (!pid) {
-            throw new Error('projectId is required for function operations. Set it via FlexmodelClient({ projectId }).')
+            throw new Error('projectId is required for function operations. Set it via FlexmodelClient({ projectId }) or .project(id).')
         }
         return pid
     }
@@ -40,9 +40,10 @@ export class FunctionsNamespace {
      *
      * @example
      * const result = await client.functions.invoke('myFn', { key: 'value' })
+     * const result = await client.project('demo').functions.invoke('myFn', { key: 'value' })
      */
-    async invoke<T = unknown>(name: string, input?: unknown, projectId?: string): Promise<T> {
-        const pid = this.resolveProjectId(projectId)
+    async invoke<T = unknown>(name: string, input?: unknown): Promise<T> {
+        const pid = this.resolveProjectId()
         const path = `${this.projectBasePath(pid)}/functions/${name}/invoke`
         return this.http.request<T>('POST', path, {body: input})
     }

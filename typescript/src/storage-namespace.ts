@@ -2,13 +2,15 @@
 // Flexmodel SDK — StorageNamespace (Open API)
 //
 // Object storage operations: upload, download, list, delete, metadata.
-// Maps to backend OpenStorageResource:
-//   GET    /open/{projectId}/buckets/{bucket}/objects
-//   GET    /open/{projectId}/buckets/{bucket}/objects/{path}
-//   HEAD   /open/{projectId}/buckets/{bucket}/objects/{path}
-//   GET    /open/{projectId}/buckets/{bucket}/objects/{path}/metadata
-//   PUT    /open/{projectId}/buckets/{bucket}/objects/{path}
-//   DELETE /open/{projectId}/buckets/{bucket}/objects/{path}
+// Maps to backend OpenStorageResource / BucketResource:
+//   GET    /{...}/buckets/{bucket}/objects
+//   GET    /{...}/buckets/{bucket}/objects/{path}
+//   HEAD   /{...}/buckets/{bucket}/objects/{path}
+//   GET    /{...}/buckets/{bucket}/objects/{path}/metadata
+//   PUT    /{...}/buckets/{bucket}/objects/{path}
+//   DELETE /{...}/buckets/{bucket}/objects/{path}
+//
+// projectId 通过构造函数或客户端 .project(id) 绑定，方法签名不含 projectId 参数。
 // ============================================================
 
 import type {HttpTransport} from './http.js'
@@ -39,16 +41,16 @@ export class StorageNamespace {
         this.defaultProjectId = projectId
     }
 
-    private resolveProjectId(projectId?: string): string {
-        const pid = projectId ?? this.defaultProjectId
+    private resolveProjectId(): string {
+        const pid = this.defaultProjectId
         if (!pid) {
-            throw new Error('projectId is required for storage operations. Set it via FlexmodelClient({ projectId }).')
+            throw new Error('projectId is required for storage operations. Set it via FlexmodelClient({ projectId }) or .project(id).')
         }
         return pid
     }
 
-    private objectPath(projectId: string, bucketName: string, path?: string): string {
-        const base = `${this.projectBasePath(projectId)}/buckets/${bucketName}/objects`
+    private objectPath(bucketName: string, path?: string): string {
+        const base = `${this.projectBasePath(this.resolveProjectId())}/buckets/${bucketName}/objects`
         return path ? `${base}/${path}` : base
     }
 
@@ -57,10 +59,10 @@ export class StorageNamespace {
      *
      * @example
      * const files = await client.storage.list('my-bucket', 'photos/')
+     * const files = await client.project('demo').storage.list('my-bucket')
      */
-    async list(bucketName: string, prefix?: string, projectId?: string): Promise<FileItem[]> {
-        const pid = this.resolveProjectId(projectId)
-        const path = this.objectPath(pid, bucketName)
+    async list(bucketName: string, prefix?: string): Promise<FileItem[]> {
+        const path = this.objectPath(bucketName)
         const params: Record<string, string> = {}
         if (prefix) params['prefix'] = prefix
         return this.http.request<FileItem[]>('GET', path, {params})
@@ -72,9 +74,8 @@ export class StorageNamespace {
      * @example
      * const blob = await client.storage.download('my-bucket', 'photo.jpg')
      */
-    async download(bucketName: string, path: string, projectId?: string): Promise<Blob> {
-        const pid = this.resolveProjectId(projectId)
-        const fullPath = this.objectPath(pid, bucketName, path)
+    async download(bucketName: string, path: string): Promise<Blob> {
+        const fullPath = this.objectPath(bucketName, path)
         const url = this.http.buildUrl(fullPath)
         const response = await fetch(url, {
             headers: this.http.authHeaders(),
@@ -91,9 +92,8 @@ export class StorageNamespace {
      * @example
      * const meta = await client.storage.head('my-bucket', 'photo.jpg')
      */
-    async head(bucketName: string, path: string, projectId?: string): Promise<FileItem | null> {
-        const pid = this.resolveProjectId(projectId)
-        const fullPath = this.objectPath(pid, bucketName, path)
+    async head(bucketName: string, path: string): Promise<FileItem | null> {
+        const fullPath = this.objectPath(bucketName, path)
         const url = this.http.buildUrl(fullPath)
         const response = await fetch(url, {
             method: 'HEAD',
@@ -113,9 +113,8 @@ export class StorageNamespace {
      * @example
      * const meta = await client.storage.getMetadata('my-bucket', 'photo.jpg')
      */
-    async getMetadata(bucketName: string, path: string, projectId?: string): Promise<FileItem> {
-        const pid = this.resolveProjectId(projectId)
-        const fullPath = `${this.objectPath(pid, bucketName, path)}/metadata`
+    async getMetadata(bucketName: string, path: string): Promise<FileItem> {
+        const fullPath = `${this.objectPath(bucketName, path)}/metadata`
         return this.http.request<FileItem>('GET', fullPath)
     }
 
@@ -125,9 +124,8 @@ export class StorageNamespace {
      * @example
      * await client.storage.upload('my-bucket', 'photo.jpg', fileBlob)
      */
-    async upload(bucketName: string, path: string, body: Blob | ArrayBuffer | string, projectId?: string): Promise<void> {
-        const pid = this.resolveProjectId(projectId)
-        const fullPath = this.objectPath(pid, bucketName, path)
+    async upload(bucketName: string, path: string, body: Blob | ArrayBuffer | string): Promise<void> {
+        const fullPath = this.objectPath(bucketName, path)
         await this.http.request<void>('PUT', fullPath, {body, headers: {'content-type': 'application/octet-stream'}})
     }
 
@@ -137,9 +135,8 @@ export class StorageNamespace {
      * @example
      * await client.storage.delete('my-bucket', 'photo.jpg')
      */
-    async delete(bucketName: string, path: string, projectId?: string): Promise<void> {
-        const pid = this.resolveProjectId(projectId)
-        const fullPath = this.objectPath(pid, bucketName, path)
+    async delete(bucketName: string, path: string): Promise<void> {
+        const fullPath = this.objectPath(bucketName, path)
         await this.http.request<void>('DELETE', fullPath)
     }
 }

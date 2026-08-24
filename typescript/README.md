@@ -1,7 +1,7 @@
 # @flexmodel/sdk
 
-Flexmodel TypeScript SDK — 面向终端用户（Open API）和管理后台（Admin API）的统一客户端，提供数据 CRUD、边缘函数调用、对象存储、GraphQL
-以及项目管理能力。
+Flexmodel TypeScript SDK — 面向终端用户（Open API）和管理后台（Admin API）的统一客户端，提供数据 CRUD、边缘函数调用、对象存储、GraphQL、
+服务编排（流程运行态）以及项目管理能力。
 
 ## 架构概览
 
@@ -51,8 +51,31 @@ const result = await client.functions.invoke('myFn', { key: 'value' })
 await client.storage.upload('my-bucket', 'photo.jpg', fileBlob)
 
 // GraphQL 查询
-const { data } = await client.graphql(`{ Student { id name } }`)
+const {data} = await client.graphql.execute(`{ Student { id name } }`)
+
+// 启动流程实例（运行态，不含设计态接口）
+const startResult = await client.flow.execution.start({flowModuleId: 'order_process'})
+// 提交任务
+await client.flow.execution.commit(startResult.flowInstanceId!, {variables: {approved: true}})
+// 查询流程实例
+const {list} = await client.flow.instances.list({status: 1})
 ```
+
+### 选定项目 `.project(id)`
+
+project 级命名空间（data/functions/storage/graphql/flow）可通过 `.project(id)` 选定项目，返回的视图绑定到指定
+projectId，且不影响客户端实例的默认 projectId。适合在多项目场景下避免每次调用都传 projectId：
+
+```typescript
+const demo = client.project('demo')
+await demo.data.Student.findMany()
+await demo.functions.invoke('myFn', {})
+await demo.storage.upload('bucket', 'a.txt', blob)
+await demo.graphql.execute(`{ Student { id } }`)
+await demo.flow.execution.start({flowModuleId: 'fm_001'})
+```
+
+> 未调用 `.project(id)` 时，使用构造函数 / `configure()` / `setProjectId()` 配置的默认 projectId。
 
 ### Admin API（管理后台）
 
@@ -72,11 +95,41 @@ const apiKeys = await admin.apiKeys.list()
 // 管理端数据 CRUD（admin 路径）
 const students = await admin.data.from('Student').findMany()
 
-// 部署边缘函数
-await admin.functions.deploy('my-project', 'myFn', {
-  sourceFiles: { 'index.ts': 'export default async (req) => req.json()' },
+// 部署边缘函数（使用构造时的默认 projectId）
+await admin.functions.deploy('myFn', {
+    'index.ts': 'export default async (req) => req.json()',
 })
+
+// Bucket 管理
+await admin.buckets.create({name: 'my-bucket'})
+const buckets = await admin.buckets.list()
+
+// 管理端 GraphQL
+const {data} = await admin.graphql.execute(`{ Student { id name } }`)
+
+// 流程定义管理（设计态，仅 admin）
+await admin.flow.definitions.create({flowKey: 'order_process', flowName: '订单流程'})
+await admin.flow.definitions.deploy('fm_001')
+// 流程实例管理
+const {list} = await admin.flow.instances.list({status: 1})
 ```
+
+### 选定项目 `.project(id)`
+
+管理端同样支持 `.project(id)` 选定项目，视图包含 data/functions/storage/graphql/buckets/flow， 不含 projects/users/apiKeys
+等全局管理命名空间：
+
+```typescript
+const demo = admin.project('demo')
+await demo.functions.deploy('myFn', {'index.ts': '...'})
+await demo.functions.invoke('myFn', {key: 'value'})
+await demo.buckets.create({name: 'my-bucket'})
+await demo.flow.definitions.deploy('fm_001')
+await demo.flow.instances.list({status: 1})
+await demo.graphql.execute(`{ Student { id } }`)
+```
+
+> `.project(id)` 不影响 admin 实例的默认 projectId，可在多项目间切换而无需重复传参。
 
 ## 认证
 
@@ -166,6 +219,7 @@ new FlexmodelAdminClient(options?: AdminClientOptions)
 数据:    /api/open/{projectId}/models/{model}/records
 存储:    /api/open/{projectId}/buckets/{bucket}/objects
 GraphQL: /api/open/{projectId}/graphql
+流程:    /api/open/{projectId}/flows/...
 函数:    /open/{projectId}/functions/{name}  → Deno Runtime 直连
 ```
 
@@ -312,11 +366,12 @@ const result = await client.functions.invoke('myFn', { key: 'value' })
 | path      | `{baseURL}/open/{projectId}/functions/{name}` |
 | subdomain | `{baseURL}/functions/{name}`                  |
 
-> Admin client 的 `functions` 命名空间是管理操作（deploy/delete/list/get），不含 invoke。
+> Admin client 的 `functions` 命名空间同时提供管理操作（deploy/delete/list/get）和调用（invoke），均走 admin 路径
+> `/api/projects/{projectId}/functions/...`。
 
 ## 对象存储（Storage）
 
-Open client 的 `storage` 命名空间提供对象读写：
+两个客户端都提供 `storage` 命名空间进行对象读写，区别仅在路径前缀。对象级操作（上传/下载/列出/删除）：
 
 ```typescript
 // 列出对象
@@ -337,13 +392,13 @@ await client.storage.delete('my-bucket', 'photo.jpg')
 
 ## GraphQL
 
-Open client 的 `graphql` 命名空间执行 GraphQL 查询：
+两个客户端都提供 `graphql` 命名空间执行 GraphQL 查询，区别仅在路径前缀（open → `/api/open`，admin → `/api/projects`）：
 
 ```typescript
-const result = await client.graphql(`{ Student { id name age } }`)
+const result = await client.graphql.execute(`{ Student { id name age } }`)
 
 // 带变量
-const result = await client.graphql(
+const result = await client.graphql.execute(
   `query GetStudent($id: ID!) { Student(id: $id) { name } }`,
   { id: '001' },
 )
@@ -383,13 +438,125 @@ await admin.apiKeys.delete('key-id')
 ### `admin.functions`（管理操作）
 
 ```typescript
-const fns = await admin.functions.list('demo')
-const fn = await admin.functions.get('demo', 'myFn')
-await admin.functions.deploy('demo', 'myFn', {
-  sourceFiles: { 'index.ts': 'export default async (req) => req.json()' },
+const {list, total} = await admin.functions.list()            // 使用默认 projectId
+const {list: filtered} = await admin.functions.list({       // 按名称过滤 + 分页
+    name: 'order',
+    page: 1,
+    size: 10,
 })
-await admin.functions.delete('demo', 'myFn')
+const {list: cross} = await admin.project('other-project').functions.list()  // 选定其他项目
+const fn = await admin.functions.get('myFn')
+await admin.functions.deploy('myFn', {
+    'index.ts': 'export default async (req) => req.json()',
+})
+await admin.functions.delete('myFn')
+
+// 调用边缘函数（admin 路径）
+const result = await admin.functions.invoke('myFn', {key: 'value'})
 ```
+
+> projectId 通过构造函数 / `configureAdmin()` / `setProjectId()` 配置默认值，或通过 `.project(id)` 选定项目。方法签名不含
+> projectId 参数。
+
+### `admin.buckets`（Bucket 管理）
+
+Bucket CRUD（对象级操作使用 `admin.storage`）：
+
+```typescript
+const buckets = await admin.buckets.list()
+const bucket = await admin.buckets.get('my-bucket')
+await admin.buckets.create({name: 'my-bucket', description: '示例'})
+await admin.buckets.update('my-bucket', {name: 'my-bucket', description: '已更新'})
+await admin.buckets.delete('my-bucket')           // force=false
+await admin.buckets.delete('my-bucket', true)     // 强制删除（含对象）
+```
+
+### `admin.graphql`
+
+管理端 GraphQL 查询，走 admin 路径：
+
+```typescript
+const {data} = await admin.graphql.execute(`{ Student { id name } }`)
+```
+
+## 服务编排（流程）Flow
+
+服务编排命名空间按 API surface 分为两个层级：
+
+| 客户端                 | 命名空间      | 能力                                                    |
+|------------------------|---------------|---------------------------------------------------------|
+| `FlexmodelClient`      | `client.flow` | **运行态**：实例查询/终止、流程启动/提交/回滚、历史查询 |
+| `FlexmodelAdminClient` | `admin.flow`  | 运行态 + **设计态**：流程定义增删改查与部署             |
+
+> Open client 的 `flow` 仅含 `instances` 与 `execution` 子命名空间， **不含 `definitions`**——从类型层面保证终端用户无法访问设计态接口。
+
+### 流程实例（`flow.instances`）
+
+```typescript
+// 列表查询（支持过滤与分页）
+const {list, total} = await client.flow.instances.list({
+    flowModuleId: 'fm_001', status: 1, page: 1, size: 20,
+})
+
+// 详情
+const inst = await client.flow.instances.get('flow_inst_001')
+
+// 终止（effectiveForSubFlowInstance 控制是否对子流程生效）
+await client.flow.instances.terminate('flow_inst_001', true)
+```
+
+### 流程执行（`flow.execution`）
+
+```typescript
+// 启动流程实例
+const startResult = await client.flow.execution.start({
+    flowModuleId: 'fm_001',
+    variables: {orderId: 'ORD-1001'},
+})
+
+// 提交任务
+await client.flow.execution.commit(startResult.flowInstanceId!, {
+    variables: {approved: true},
+})
+
+// 回滚任务
+await client.flow.execution.rollback(startResult.flowInstanceId!, {taskInstanceId: 'ti_001'})
+
+// 历史用户任务
+const tasks = await client.flow.execution.getHistoryUserTasks('flow_inst_001')
+
+// 历史元素（流程快照）
+const elements = await client.flow.execution.getHistoryElements('flow_inst_001')
+```
+
+### 流程定义（`admin.flow.definitions`，仅 Admin）
+
+```typescript
+// 列表
+const {list} = await admin.flow.definitions.list({flowName: '订单'})
+
+// 详情（可指定 flowDeployId 查看某个部署版本）
+const detail = await admin.flow.definitions.get('fm_001', 'fd_001')
+
+// 创建
+await admin.flow.definitions.create({flowKey: 'order_process', flowName: '订单流程', remark: '处理订单'})
+
+// 更新（含流程模型 JSON）
+await admin.flow.definitions.update('fm_001', {flowModel: '{}', flowName: '订单流程 v2'})
+
+// 删除
+await admin.flow.definitions.delete('fm_001')
+
+// 部署
+await admin.flow.definitions.deploy('fm_001')
+```
+
+### 流程路径映射
+
+| 客户端 | 路径前缀                              |
+|--------|---------------------------------------|
+| Open   | `/api/open/{projectId}/flows/...`     |
+| Admin  | `/api/projects/{projectId}/flows/...` |
 
 ## 过滤器
 
@@ -553,9 +720,10 @@ flexmodel-sdks/typescript/
 │   ├── filter-builder.ts     # 过滤器构造函数 + FilterFn
 │   ├── filter-serializer.ts  # 过滤器/排序序列化
 │   ├── functions-namespace.ts # 边缘函数直调（Open API）
-│   ├── storage-namespace.ts  # 对象存储（Open API）
-│   ├── graphql-namespace.ts  # GraphQL 查询（Open API）
-│   ├── admin-namespaces.ts   # 管理命名空间：projects/users/apiKeys/functions
+│   ├── storage-namespace.ts  # 对象存储（对象级操作）
+│   ├── graphql-namespace.ts  # GraphQL 查询
+│   ├── flow-namespace.ts     # 服务编排：FlowNamespace(admin)/OpenFlowNamespace(open)
+│   ├── admin-namespaces.ts   # 管理命名空间：projects/users/apiKeys/functions/buckets
 │   ├── http.ts               # HTTP 传输层（fetch wrapper）
 │   ├── types.ts              # 公共类型定义
 │   ├── errors.ts             # 错误类

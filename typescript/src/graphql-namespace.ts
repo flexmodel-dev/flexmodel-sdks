@@ -41,10 +41,10 @@ export class GraphQLNamespace {
         this.defaultProjectId = projectId
     }
 
-    private resolveProjectId(projectId?: string): string {
-        const pid = projectId ?? this.defaultProjectId
+    private resolveProjectId(): string {
+        const pid = this.defaultProjectId
         if (!pid) {
-            throw new Error('projectId is required for GraphQL operations. Set it via FlexmodelClient({ projectId }).')
+            throw new Error('projectId is required for GraphQL operations. Set it via FlexmodelClient({ projectId }) or .project(id).')
         }
         return pid
     }
@@ -54,9 +54,10 @@ export class GraphQLNamespace {
      *
      * @example
      * const result = await client.graphql(`{ Student { id name } }`)
+     * const result = await client.project('demo').graphql(`{ Student { id name } }`)
      */
-    async execute<T = unknown>(query: string, variables?: Record<string, unknown>, operationName?: string, projectId?: string): Promise<GraphQLResult<T>> {
-        const pid = this.resolveProjectId(projectId)
+    async execute<T = unknown>(query: string, variables?: Record<string, unknown>, operationName?: string): Promise<GraphQLResult<T>> {
+        const pid = this.resolveProjectId()
         const path = `${this.projectBasePath(pid)}/graphql`
         const body: GraphQLRequest = {query, variables, operationName}
         return this.http.request<GraphQLResult<T>>('POST', path, {body})
