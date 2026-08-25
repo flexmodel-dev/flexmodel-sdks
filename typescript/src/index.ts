@@ -23,7 +23,9 @@ export {GraphQLNamespace, type GraphQLResult, type GraphQLRequest} from './graph
 // Admin API namespaces
 export {
     ProjectsNamespace, UsersNamespace, ApiKeysNamespace, AdminFunctionsNamespace, BucketsNamespace,
+    BranchesNamespace,
     type Project, type User, type ApiKey, type CreateApiKeyRequest, type CreateProjectRequest, type Bucket,
+    type Branch, type CreateBranchRequest, type MergeBranchRequest, type BranchConflictStrategy,
 } from './admin-namespaces.js'
 export type {ListFunctionsOptions} from './admin-namespaces.js'
 

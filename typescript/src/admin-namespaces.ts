@@ -95,6 +95,45 @@ export interface Bucket {
     [key: string]: unknown
 }
 
+// ---- Branches ----
+
+/** 项目分支 */
+export interface Branch {
+    id: string
+    projectId?: string
+    name: string
+    databaseName?: string
+    sourceBranch?: string
+    description?: string
+    createdBy?: string
+    createdAt?: string
+
+    [key: string]: unknown
+}
+
+/** 创建分支请求 */
+export interface CreateBranchRequest {
+    /** 分支名称 */
+    name: string
+    /** 来源分支（默认 main） */
+    sourceBranch?: string
+    /** 分支描述 */
+    description?: string
+}
+
+/** 合并分支冲突策略 */
+export type BranchConflictStrategy = 'OVERWRITE' | 'SKIP'
+
+/** 合并分支请求 */
+export interface MergeBranchRequest {
+    /** 源分支名称（要合并的分支） */
+    sourceBranch: string
+    /** 目标分支名称（合并到的分支，默认 main） */
+    targetBranch?: string
+    /** 冲突策略 */
+    conflictStrategy?: BranchConflictStrategy
+}
+
 // ---- ProjectsNamespace ----
 
 export class ProjectsNamespace {
@@ -310,5 +349,64 @@ export class BucketsNamespace {
         await this.http.request<void>('DELETE', `${this.bucketsPath()}/${bucketName}`, {
             params: {force: String(force)},
         })
+    }
+}
+
+// ---- BranchesNamespace ----
+
+/**
+ * 分支管理（admin 路径）。
+ * 对应后端 BranchResource：
+ *   GET    /projects/{projectId}/branches
+ *   POST   /projects/{projectId}/branches
+ *   DELETE /projects/{projectId}/branches/{branch}
+ *   POST   /projects/{projectId}/branches/merge
+ */
+export class BranchesNamespace {
+    private readonly http: HttpTransport
+    private readonly projectBasePath: ProjectBasePathBuilder
+    private defaultProjectId?: string
+
+    constructor(http: HttpTransport, projectBasePath: ProjectBasePathBuilder, defaultProjectId?: string) {
+        this.http = http
+        this.projectBasePath = projectBasePath
+        this.defaultProjectId = defaultProjectId
+    }
+
+    /** 更新默认 projectId */
+    updateDefaultProjectId(projectId?: string): void {
+        this.defaultProjectId = projectId
+    }
+
+    private resolveProjectId(): string {
+        const pid = this.defaultProjectId
+        if (!pid) {
+            throw new Error('projectId is required for branch operations. Set it via FlexmodelAdminClient({ projectId }) or .project(id).')
+        }
+        return pid
+    }
+
+    private branchesPath(): string {
+        return `${this.projectBasePath(this.resolveProjectId())}/branches`
+    }
+
+    /** 获取项目分支列表 */
+    async list(): Promise<Branch[]> {
+        return this.http.request<Branch[]>('GET', this.branchesPath())
+    }
+
+    /** 创建分支 */
+    async create(data: CreateBranchRequest): Promise<Branch> {
+        return this.http.request<Branch>('POST', this.branchesPath(), {body: data})
+    }
+
+    /** 删除分支 */
+    async delete(branch: string): Promise<void> {
+        await this.http.request<void>('DELETE', `${this.branchesPath()}/${branch}`)
+    }
+
+    /** 合并分支（将源分支的模型结构和数据合并到目标分支） */
+    async merge(data: MergeBranchRequest): Promise<void> {
+        await this.http.request<void>('POST', `${this.branchesPath()}/merge`, {body: data})
     }
 }

@@ -104,6 +104,12 @@ await admin.functions.deploy('myFn', {
 await admin.buckets.create({name: 'my-bucket'})
 const buckets = await admin.buckets.list()
 
+// 分支管理（创建/列表/删除/合并）
+await admin.branches.create({name: 'dev', sourceBranch: 'main', description: '开发分支'})
+const branches = await admin.branches.list()
+await admin.branches.merge({sourceBranch: 'dev', targetBranch: 'main', conflictStrategy: 'OVERWRITE'})
+await admin.branches.delete('dev')
+
 // 管理端 GraphQL
 const {data} = await admin.graphql.execute(`{ Student { id name } }`)
 
@@ -469,6 +475,22 @@ await admin.buckets.create({name: 'my-bucket', description: '示例'})
 await admin.buckets.update('my-bucket', {name: 'my-bucket', description: '已更新'})
 await admin.buckets.delete('my-bucket')           // force=false
 await admin.buckets.delete('my-bucket', true)     // 强制删除（含对象）
+```
+
+### `admin.branches`（分支管理）
+
+模型分支的创建、列表、删除与合并：
+
+```typescript
+const branches = await admin.branches.list()
+await admin.branches.create({name: 'dev', sourceBranch: 'main', description: '开发分支'})
+await admin.branches.delete('dev')
+// 合并：将 dev 的模型结构和数据合并到 main，冲突时覆盖
+await admin.branches.merge({
+    sourceBranch: 'dev',
+    targetBranch: 'main',
+    conflictStrategy: 'OVERWRITE',  // 'OVERWRITE' 覆盖 | 'SKIP' 跳过
+})
 ```
 
 ### `admin.graphql`

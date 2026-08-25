@@ -15,6 +15,7 @@ import {GraphQLNamespace, type GraphQLResult} from './graphql-namespace.js'
 import {FlowNamespace, OpenFlowNamespace} from './flow-namespace.js'
 import {
     ProjectsNamespace, UsersNamespace, ApiKeysNamespace, AdminFunctionsNamespace, BucketsNamespace,
+    BranchesNamespace,
     type Project, type User, type ApiKey, type CreateApiKeyRequest, type CreateProjectRequest,
     type Bucket,
 } from './admin-namespaces.js'
@@ -39,6 +40,7 @@ export interface AdminProjectScoped<TSchema extends SchemaMap = SchemaMap> {
     readonly graphql: GraphQLNamespace
     readonly buckets: BucketsNamespace
     readonly flow: FlowNamespace
+    readonly branches: BranchesNamespace
 }
 
 /** configure() 的配置选项，扩展 FlexmodelClientOptions 增加 authToken */
@@ -247,6 +249,9 @@ export class FlexmodelAdminClient<
     /** Bucket 管理命名空间（admin 路径） */
     readonly buckets: BucketsNamespace
 
+    /** 分支管理命名空间（admin 路径） */
+    readonly branches: BranchesNamespace
+
     /** 服务编排命名空间（流程定义/实例/执行） */
     readonly flow: FlowNamespace
 
@@ -265,6 +270,7 @@ export class FlexmodelAdminClient<
         this.storage = new StorageNamespace(this.http, adminPathBuilder, this.defaultProjectId)
         this.graphql = new GraphQLNamespace(this.http, adminPathBuilder, this.defaultProjectId)
         this.buckets = new BucketsNamespace(this.http, adminPathBuilder, this.defaultProjectId)
+        this.branches = new BranchesNamespace(this.http, adminPathBuilder, this.defaultProjectId)
         this.flow = new FlowNamespace(this.http, adminPathBuilder, this.defaultProjectId)
     }
 
@@ -277,6 +283,7 @@ export class FlexmodelAdminClient<
      * await demo.functions.deploy('myFn', { 'index.ts': '...' })
      * await demo.flow.definitions.deploy('fm_001')
      * await demo.buckets.create({ name: 'my-bucket' })
+     * await demo.branches.create({ name: 'dev', sourceBranch: 'main' })
      */
     project(projectId: string): AdminProjectScoped<TSchema> {
         return {
@@ -285,6 +292,7 @@ export class FlexmodelAdminClient<
             storage: new StorageNamespace(this.http, adminPathBuilder, projectId),
             graphql: new GraphQLNamespace(this.http, adminPathBuilder, projectId),
             buckets: new BucketsNamespace(this.http, adminPathBuilder, projectId),
+            branches: new BranchesNamespace(this.http, adminPathBuilder, projectId),
             flow: new FlowNamespace(this.http, adminPathBuilder, projectId),
         }
     }
@@ -318,6 +326,7 @@ export class FlexmodelAdminClient<
         this.graphql.updateDefaultProjectId(projectId)
         this.flow.updateDefaultProjectId(projectId)
         this.buckets.updateDefaultProjectId(projectId)
+        this.branches.updateDefaultProjectId(projectId)
   }
 
   private getDefaultBaseURL(): string {

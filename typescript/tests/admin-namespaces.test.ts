@@ -3,6 +3,7 @@ import {FlexmodelAdminClient} from '../src/client'
 import {
     AdminFunctionsNamespace,
     BucketsNamespace,
+    BranchesNamespace,
     FlowNamespace,
 } from '../src/index'
 import {StorageNamespace, GraphQLNamespace} from '../src/index'
@@ -35,6 +36,7 @@ describe('FlexmodelAdminClient: namespace presence', () => {
         expect(admin.buckets).toBeInstanceOf(BucketsNamespace)
         expect(admin.flow).toBeInstanceOf(FlowNamespace)
         expect(admin.functions).toBeInstanceOf(AdminFunctionsNamespace)
+        expect(admin.branches).toBeInstanceOf(BranchesNamespace)
     })
 })
 
@@ -99,6 +101,73 @@ describe('FlexmodelAdminClient.buckets', () => {
         expect(new URL(url).pathname).toBe('/api/projects/demo/buckets/old-bucket')
         expect(init.method).toBe('DELETE')
         expect(new URL(url).searchParams.get('force')).toBe('true')
+    })
+})
+
+describe('FlexmodelAdminClient.branches', () => {
+    it('list branches', async () => {
+        const fetchMock = mockFetch([{name: 'main'}, {name: 'dev'}])
+        const admin = new FlexmodelAdminClient({baseURL: 'http://localhost:8080', projectId: 'demo'})
+
+        await admin.branches.list()
+
+        const [url, init] = lastCall(fetchMock)
+        expect(new URL(url).pathname).toBe('/api/projects/demo/branches')
+        expect(init.method).toBe('GET')
+    })
+
+    it('create branch', async () => {
+        const fetchMock = mockFetch({name: 'dev'})
+        const admin = new FlexmodelAdminClient({baseURL: 'http://localhost:8080', projectId: 'demo'})
+
+        await admin.branches.create({name: 'dev', sourceBranch: 'main'})
+
+        const [url, init] = lastCall(fetchMock)
+        expect(new URL(url).pathname).toBe('/api/projects/demo/branches')
+        expect(init.method).toBe('POST')
+        expect(JSON.parse(init.body as string)).toEqual({name: 'dev', sourceBranch: 'main'})
+    })
+
+    it('delete branch', async () => {
+        const fetchMock = mockFetch(undefined, 200)
+        const admin = new FlexmodelAdminClient({baseURL: 'http://localhost:8080', projectId: 'demo'})
+
+        await admin.branches.delete('dev')
+
+        const [url, init] = lastCall(fetchMock)
+        expect(new URL(url).pathname).toBe('/api/projects/demo/branches/dev')
+        expect(init.method).toBe('DELETE')
+    })
+
+    it('merge branch', async () => {
+        const fetchMock = mockFetch(undefined, 200)
+        const admin = new FlexmodelAdminClient({baseURL: 'http://localhost:8080', projectId: 'demo'})
+
+        await admin.branches.merge({sourceBranch: 'dev', targetBranch: 'main', conflictStrategy: 'OVERWRITE'})
+
+        const [url, init] = lastCall(fetchMock)
+        expect(new URL(url).pathname).toBe('/api/projects/demo/branches/merge')
+        expect(init.method).toBe('POST')
+        expect(JSON.parse(init.body as string)).toEqual({
+            sourceBranch: 'dev',
+            targetBranch: 'main',
+            conflictStrategy: 'OVERWRITE',
+        })
+    })
+
+    it('.project(id) scopes branches', async () => {
+        const fetchMock = mockFetch([])
+        const admin = new FlexmodelAdminClient({baseURL: 'http://localhost:8080'})
+
+        await admin.project('explicit-project').branches.list()
+
+        const [url] = lastCall(fetchMock)
+        expect(new URL(url).pathname).toBe('/api/projects/explicit-project/branches')
+    })
+
+    it('requires projectId when none set', async () => {
+        const admin = new FlexmodelAdminClient({baseURL: 'http://localhost:8080'})
+        await expect(admin.branches.list()).rejects.toThrow(/projectId is required/)
     })
 })
 
