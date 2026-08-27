@@ -24,9 +24,9 @@ export interface FlowModule {
     /** 状态：1-草稿，2-设计，3-测试，4-已发布 */
     status?: number
     remark?: string
-    caller?: string
-    operator?: string
-    modifyTime?: string
+    createdBy?: string
+    updatedBy?: string
+    updatedAt?: string
 
     [key: string]: unknown
 }
@@ -47,9 +47,9 @@ export interface FlowInstance {
     parentFlowInstanceId?: string
     flowName?: string
     flowKey?: string
-    caller?: string
-    createTime?: string
-    modifyTime?: string
+    initiator?: string
+    createdAt?: string
+    updatedAt?: string
 
     [key: string]: unknown
 }
@@ -129,8 +129,8 @@ export interface NodeInstance extends ElementInstance {
     /** 流程元素类型：1-用户任务，2-服务任务，3-网关，4-事件 */
     flowElementType?: number
     subNodeResultList?: RuntimeResult[]
-    createTime?: string
-    modifyTime?: string
+    createdAt?: string
+    updatedAt?: string
 }
 
 // ---- Request params ----
@@ -139,8 +139,8 @@ export interface CreateFlowRequest {
     flowKey: string
     flowName: string
     remark?: string
-    caller?: string
-    operator?: string
+    createdBy?: string
+    updatedBy?: string
 }
 
 export interface UpdateFlowRequest {
@@ -148,20 +148,21 @@ export interface UpdateFlowRequest {
     flowName?: string
     flowModel?: string
     remark?: string
-    caller?: string
-    operator?: string
+    createdBy?: string
+    updatedBy?: string
 }
 
 export interface DeployFlowRequest {
     flowModuleId?: string
-    caller?: string
-    operator?: string
+    createdBy?: string
+    updatedBy?: string
 }
 
 export interface StartProcessRequest {
     flowModuleId: string
     flowDeployId?: string
     variables?: Record<string, unknown>
+    initiator?: string
 }
 
 export interface CommitTaskRequest {
@@ -189,7 +190,7 @@ export interface ListFlowInstancesOptions {
     flowModuleId?: string
     flowDeployId?: string
     status?: number
-    caller?: string
+    initiator?: string
     page?: number
     size?: number
 }
@@ -278,7 +279,7 @@ export class FlowInstancesNamespace extends FlowSubNamespace {
         if (options.flowModuleId) params['flowModuleId'] = options.flowModuleId
         if (options.flowDeployId) params['flowDeployId'] = options.flowDeployId
         if (options.status !== undefined) params['status'] = String(options.status)
-        if (options.caller) params['caller'] = options.caller
+        if (options.initiator) params['initiator'] = options.initiator
         return this.http.request<PageDTO<FlowInstance>>('GET', `${this.flowsPath()}/instances`, {params})
     }
 
