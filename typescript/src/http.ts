@@ -29,6 +29,19 @@ export class HttpTransport {
     this.activeToken = token
   }
 
+  /** 当前 traceId，用于 W3C traceparent 头传播（函数调用 → SDK → Java 后端链路关联） */
+  private activeTraceId?: string
+
+  /**
+   * 设置当前链路追踪 ID。
+   * 设置后所有 outgoing 请求会自动注入 W3C traceparent 头，
+   * 使 Java 后端能关联到同一 traceId。
+   * 传入 undefined 清除。
+   */
+  setTraceId(traceId?: string): void {
+    this.activeTraceId = traceId
+  }
+
   /**
    * 更新 API 基础地址（运行时可变）。
    * 自动去除尾部斜杠。
@@ -71,6 +84,14 @@ export class HttpTransport {
         } else if (this.apiKey) {
             headers['Authorization'] = `Bearer ${this.apiKey}`
         }
+      if (this.activeTraceId) {
+        // W3C traceparent: 00-{traceId}-{spanId}-{flags}
+        // spanId 用 16 hex 随机值（SDK 侧无 OTel SDK，生成伪 spanId 满足格式要求）
+        const spanId = Array.from({length: 8}, () =>
+          Math.floor(Math.random() * 256).toString(16).padStart(2, '0')
+        ).join('')
+        headers['traceparent'] = `00-${this.activeTraceId}-${spanId}-01`
+      }
         return headers
     }
 

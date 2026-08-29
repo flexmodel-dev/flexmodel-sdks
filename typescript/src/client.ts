@@ -161,9 +161,14 @@ export class FlexmodelClient<
     return this as unknown as FlexmodelClient<T>
   }
 
-    /** 设置当前请求的认证令牌（优先级高于构造函数中的 apiKey）。 */
+  /** 设置当前请求的认证令牌（优先级高于构造函数中的 apiKey）。 */
   setAuthToken(token?: string): void {
     this.http.setAuthToken(token)
+  }
+
+  /** 设置当前链路追踪 ID，设置后 outgoing 请求自动注入 W3C traceparent 头。 */
+  setTraceId(traceId?: string): void {
+    this.http.setTraceId(traceId)
   }
 
     /** 更新 API 基础地址（运行时可变）。 */
@@ -302,10 +307,15 @@ export class FlexmodelAdminClient<
         return this as unknown as FlexmodelAdminClient<T>
     }
 
-    /** 设置认证令牌。 */
-    setAuthToken(token?: string): void {
-        this.http.setAuthToken(token)
-    }
+  /** 设置认证令牌。 */
+  setAuthToken(token?: string): void {
+    this.http.setAuthToken(token)
+  }
+
+  /** 设置当前链路追踪 ID，设置后 outgoing 请求自动注入 W3C traceparent 头。 */
+  setTraceId(traceId?: string): void {
+    this.http.setTraceId(traceId)
+  }
 
     /** 更新 API 基础地址。 */
     setBaseURL(baseURL: string): void {
